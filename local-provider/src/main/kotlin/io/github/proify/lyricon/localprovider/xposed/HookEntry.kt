@@ -6,28 +6,32 @@
 
 package io.github.proify.lyricon.localprovider.xposed
 
-import com.highcapable.yukihookapi.YukiHookAPI
-import com.highcapable.yukihookapi.annotation.xposed.InjectYukiHookWithXposed
-import com.highcapable.yukihookapi.hook.xposed.proxy.IYukiHookXposedInit
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
+import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
+import java.lang.reflect.Method
 
-@InjectYukiHookWithXposed(modulePackageName = "io.github.proify.lyricon.localprovider")
-open class HookEntry : IYukiHookXposedInit {
+class HookEntry : XposedModule() {
+    private lateinit var hostProcessName: String
 
-    override fun onHook() {
-        YukiHookAPI.encase {
-            loadApp(Constants.SYSTEM_UI_PACKAGE, NeutronSystemUiCompat)
-            loadApp(isExcludeSelf = true, LocalProvider)
-            // 新增 PowerAmp 专用 Hooker（支持 PowerAmp 广播和内嵌歌词）
-            loadApp("com.maxmpz.audioplayer", PowerAmp)
-        }
+    override fun onModuleLoaded(param: ModuleLoadedParam) {
+        hostProcessName = param.processName
     }
 
-    override fun onInit() {
-        YukiHookAPI.configs {
-            debugLog {
-                isEnable = true
-                tag = "LocalProvider"
+    override fun onPackageReady(param: PackageReadyParam) {
+        if (!param.isFirstPackage) return
+        val hooks = object : MethodHooks {
+            override fun install(method: Method, before: ((HookCall) -> Unit)?, after: ((HookCall) -> Unit)?) {
+                hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept { chain ->
+                    val call = HookCall(chain.thisObject, chain.args.toTypedArray())
+                    before?.invoke(call)
+                    call.result = if (before == null) chain.proceed() else chain.proceed(call.args)
+                    after?.invoke(call)
+                    call.result
+                }
             }
         }
+        hooks.installPlayerHooks(param.packageName, hostProcessName, param.classLoader)
     }
 }

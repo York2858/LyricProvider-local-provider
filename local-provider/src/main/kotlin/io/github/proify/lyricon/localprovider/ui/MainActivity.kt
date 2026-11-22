@@ -171,7 +171,7 @@ class MainActivity : AppCompatActivity() {
     private var themeSignature = ""
     private val titles = mapOf("home" to "当前歌词", "library" to "歌词库", "settings" to "设置",
         "folders" to "歌词目录", "detail" to "歌词预览", "diagnosis" to "匹配详情",
-        "players" to "播放器管理", "cloud" to "云端歌词源", "logs" to "运行记录", "rules" to "歌词过滤",
+        "cloud" to "云端歌词源", "logs" to "运行记录", "rules" to "歌词过滤",
         "search" to "搜索歌词", "matching" to "匹配评分规则", "appearance" to "外观与布局", "saving" to "保存规则")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -180,8 +180,8 @@ class MainActivity : AppCompatActivity() {
         ProviderTheme.install(this)
         themeSignature = ProviderTheme.signature(this)
         tab = savedInstanceState?.getString("tab") ?: "home"
-        page = savedInstanceState?.getString("page") ?: tab
-        savedInstanceState?.getStringArrayList("history")?.let { history.addAll(it) }
+        page = savedInstanceState?.getString("page")?.takeIf { it in titles } ?: tab
+        savedInstanceState?.getStringArrayList("history")?.filterTo(history) { it in titles }
         root = column().apply { background = ProviderGlass.page(this@MainActivity) }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor=android.graphics.Color.TRANSPARENT; window.navigationBarColor=android.graphics.Color.TRANSPARENT
@@ -236,7 +236,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() { onlineSession.close(); searchScope.cancel(); io.shutdownNow(); main.removeCallbacksAndMessages(null); super.onDestroy() }
     override fun onResume() {
         super.onResume()
-        store.connectPlayers()
+        searchScope.launch { withContext(Dispatchers.IO) { store.connectPlayers() } }
         if (themeSignature.isNotBlank() && themeSignature != ProviderTheme.signature(this)) recreate()
     }
     override fun onSaveInstanceState(outState: Bundle) {
@@ -273,7 +273,7 @@ class MainActivity : AppCompatActivity() {
         content.removeAllViews(); footerTools.removeAllViews(); footerTools.visibility=View.GONE
         when (page) {
             "home" -> home(); "library" -> library(); "settings" -> settings(); "folders" -> folders()
-            "detail" -> detail(); "diagnosis" -> diagnosis(); "players" -> players(); "cloud" -> cloud()
+            "detail" -> detail(); "diagnosis" -> diagnosis(); "cloud" -> cloud()
             "rules" -> rules(); "logs" -> logs()
             "search" -> searchPage(); "matching" -> matchingPage(); "appearance" -> appearance(); "saving" -> savingPage()
         }
@@ -324,8 +324,7 @@ class MainActivity : AppCompatActivity() {
         if (song?.name.isNullOrBlank()) {
             card {
                 addView(text("播放一首歌，开始匹配歌词",20),full(12,10))
-                addView(text("接入播放器后，当前歌词和匹配状态会显示在这里。",13,muted),full(0,12))
-                addView(action("管理播放器",false,"player") { open("players") },full(0,8))
+                addView(text("在 LSPosed 勾选播放器并重新打开，当前歌词和匹配状态会显示在这里。",13,muted),full(0,12))
                 addView(action("搜索歌词",true,"search") { enterSearch() },full(0,10))
             }
             return
@@ -818,7 +817,6 @@ class MainActivity : AppCompatActivity() {
         }) }
         section("接入")
         card {
-            addView(settingsItem("播放器管理","","player") { open("players") })
             addView(settingsItem("歌词目录","","folder") { open("folders") })
             addView(settingsItem("云端歌词源","","cloud") { open("cloud") })
         }
@@ -1240,60 +1238,6 @@ class MainActivity : AppCompatActivity() {
             box.addView(text("请确认插件作用域已勾选，并关闭播放器自带的词幕输出，避免来源冲突。", 12, muted), full(9))
         box.addView(action("重新核对", false) { receiver.stop(); receiver.start(); updateReceiverSection() }, full(8))
     }
-    private data class PlayerApp(val pkg: String, val name: String, val icon: android.graphics.drawable.Drawable?)
-    private var playerApps: List<PlayerApp>? = null
-    private var playerAppsKey: Set<String> = emptySet()
-    private var playerAppsJob: Job? = null
-    private fun players() {
-        val settings = store.settings()
-        val key = settings.knownPlayers + settings.players
-        if (playerAppsKey != key) { playerApps = null; playerAppsKey = key; playerAppsJob?.cancel() }
-        val apps = playerApps
-        if (apps == null) {
-            content.addView(text("正在读取播放器…",13,muted),full(12))
-            if (playerAppsJob?.isActive != true) playerAppsJob = searchScope.launch {
-                val loaded = withContext(Dispatchers.IO) {
-                    key.mapNotNull { pkg ->
-                        val info = runCatching { packageManager.getApplicationInfo(pkg,0) }.getOrNull()
-                        if (info == null && !(pkg in settings.players && pkg !in ProviderSettings.DEFAULT_PLAYERS)) null
-                        else PlayerApp(pkg, info?.let { runCatching { packageManager.getApplicationLabel(it).toString() }.getOrDefault(pkg) } ?: pkg,
-                            info?.let { runCatching { packageManager.getApplicationIcon(it) }.getOrNull() })
-                    }.sortedBy { it.name }
-                }
-                if (playerAppsKey == key) { playerApps = loaded; if (page == "players") render() }
-            }
-        } else {
-            val current = store.snapshot()
-            apps.forEach { app -> card {
-                addView(toggle(app.name, if(current.player == app.pkg) "最近接入 ${formatDate(current.updatedAt)}" else "等待播放器接入",app.pkg in settings.players) { enabled ->
-                    searchScope.launch {
-                        withContext(Dispatchers.IO) { update { it.copy(players = if(enabled) it.players + app.pkg else it.players - app.pkg) } }
-                    }
-                }.apply {
-                    contentDescription="${app.name}，${app.pkg}"
-                    addView(ImageView(this@MainActivity).apply {
-                        tag="playerIcon"; background=ProviderGlass.solid(this@MainActivity,tint,8,false); clipToOutline=true
-                        if(app.icon == null) { setImageDrawable(ProviderIcon("player",ink)); setPadding(dp(7),dp(7),dp(7),dp(7)) }
-                        else setImageDrawable(app.icon)
-                    },0,LinearLayout.LayoutParams(dp(36),dp(36)).apply { marginEnd=dp(12) })
-                })
-            } }
-        }
-        content.addView(action("添加其他播放器", false) { addPlayer() }, full(10))
-        content.addView(action("管理模块作用域", true) { openModuleManager() }, full(8))
-        content.addView(text("这里控制是否提供歌词；首次接入还需勾选对应作用域，并重新打开播放器。", 12, muted), full(15))
-    }
-    private fun addPlayer() {
-        val input = EditText(this).apply { hint = "例如 com.example.music"; inputType = InputType.TYPE_CLASS_TEXT; setSingleLine() }
-        ProviderDialogBuilder(this).setTitle("添加播放器").setView(input).setNegativeButton("取消", null)
-            .setPositiveButton("添加", null).create().apply {
-                setOnShowListener { getButton(-1).setOnClickListener {
-                    val pkg = input.text.toString().trim()
-                    if (!Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+").matches(pkg)) { input.error = "请输入有效包名"; return@setOnClickListener }
-                    update { it.copy(players = it.players + pkg) }; dismiss(); render(); toast("已添加，请在作用域中勾选此播放器")
-                } }; show()
-            }
-    }
     private fun cloud() {
         content.addView(settingsItem("保存规则","保存位置与同名文件处理","save") { open("saving") },full(0,8))
         val settings = store.settings()
@@ -1451,16 +1395,10 @@ class MainActivity : AppCompatActivity() {
         runCatching { contentResolver.releasePersistableUriPermission(Uri.parse(value), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
     private fun update(change: (ProviderSettings) -> ProviderSettings) { store.update(change) }
-    private fun openModuleManager() {
-        val intent = packageManager.getLaunchIntentForPackage("org.lsposed.manager")
-        if (intent != null) runCatching { startActivity(intent) }.onFailure { toast("请在 LSPosed 中管理插件作用域") }
-        else ProviderDialogBuilder(this).setTitle("启用播放器作用域")
-            .setMessage("打开 LSPosed → 模块 → 本地歌词支持，勾选对应播放器，然后重新打开播放器。")
-            .setPositiveButton("知道了", null).show()
-    }
     private fun playerName(pkg: String): String = when (pkg) {
         "" -> "未连接播放器"; "yos.music.player" -> "Yos"; "com.neutroncode.mp" -> "Neutron"
         "com.maxmpz.audioplayer" -> "Poweramp"; "ink.trantor.coneplayer", "ink.trantor.coneplayer.gp" -> "光锥音乐"
+        "com.apple.android.music" -> "Apple Music"
         else -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
     }
     private fun emptyState(parent: LinearLayout,message: String) {
@@ -1539,9 +1477,9 @@ class MainActivity : AppCompatActivity() {
     private fun card(block: LinearLayout.() -> Unit) { cardIn(content).apply(block) }
     private fun cardIn(parent: LinearLayout) = column().apply {
         ProviderGlass.surface(this,14)
-        val verticalPadding=if(page in setOf("settings","appearance","players","cloud","folders")) 2 else 12
+        val verticalPadding=if(page in setOf("settings","appearance","cloud","folders")) 2 else 12
         setPadding(dp(12),dp(verticalPadding),dp(12),dp(verticalPadding))
-        if(page in setOf("settings","appearance","players","cloud")) {
+        if(page in setOf("settings","appearance","cloud")) {
             showDividers=LinearLayout.SHOW_DIVIDER_MIDDLE
             dividerDrawable=GradientDrawable().apply { setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(palette.line,95)); setSize(1,dp(1)) }
         }

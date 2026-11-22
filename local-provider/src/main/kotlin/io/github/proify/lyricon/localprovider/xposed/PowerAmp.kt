@@ -10,12 +10,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.MediaMetadata
+import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
 import androidx.core.content.ContextCompat
-import com.highcapable.kavaref.KavaRef.Companion.resolve
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.util.Log
 import com.kyant.taglib.TagLib
 import io.github.proify.lrckit.EnhanceLrcParser
 import io.github.proify.lyricon.localprovider.model.ProviderLyrics
@@ -26,7 +26,7 @@ import io.github.proify.lyricon.provider.LyriconFactory
 import io.github.proify.lyricon.provider.LyriconProvider
 import io.github.proify.lyricon.localprovider.data.RuntimeBridge
 
-object PowerAmp : YukiBaseHooker(), DownloadCallback {
+object PowerAmp : DownloadCallback {
     private const val TAG = "PowerAmp"
     private const val ACTION_TRACK_CHANGED = "com.maxmpz.audioplayer.TRACK_CHANGED"
 
@@ -37,24 +37,17 @@ object PowerAmp : YukiBaseHooker(), DownloadCallback {
     private var currentSongId: String? = null
     private var lastTrackIntent: Intent? = null
 
-    override fun onHook() {
-        onAppLifecycle {
-            onCreate {
-                runCatching { initLyriconProvider(this) }
-                    .onFailure { error ->
-                        YLog.error(tag = TAG, msg = "Failed to initialize PowerAmp provider", e = error)
-                    }
-                runCatching { setupBroadcastReceiver(this) }
-                    .onFailure { error ->
-                        YLog.error(tag = TAG, msg = "Failed to register PowerAmp broadcast receiver", e = error)
-                    }
-                runCatching { hookMediaSession() }
-                    .onFailure { error ->
-                        YLog.error(tag = TAG, msg = "Failed to hook PowerAmp MediaSession", e = error)
-                    }
-            }
-            onTerminate { release() }
-        }
+    private var appContext: Context? = null
+
+    internal fun start(context: Context, hooks: MethodHooks) {
+        if (appContext != null) return
+        appContext = context
+        runCatching { initLyriconProvider(context) }
+            .onFailure { Log.e(TAG, "Failed to initialize PowerAmp provider", it) }
+        runCatching { setupBroadcastReceiver(context) }
+            .onFailure { Log.e(TAG, "Failed to register PowerAmp broadcast receiver", it) }
+        runCatching { hookMediaSession(context, hooks) }
+            .onFailure { Log.e(TAG, "Failed to hook PowerAmp MediaSession", it) }
     }
 
     private fun initLyriconProvider(context: Context) {
@@ -82,7 +75,7 @@ object PowerAmp : YukiBaseHooker(), DownloadCallback {
             player.setDisplayTranslation(true)
             if (context.packageName in RuntimeBridge.settings.players) register()
         }
-        YLog.info(tag = TAG, msg = "Lyricon Provider registered for PowerAmp")
+        Log.i(TAG, "Lyricon Provider registered for PowerAmp")
     }
 
     private fun setupBroadcastReceiver(context: Context) {
@@ -96,43 +89,28 @@ object PowerAmp : YukiBaseHooker(), DownloadCallback {
         }.also {
             ContextCompat.registerReceiver(context, it, filter, ContextCompat.RECEIVER_EXPORTED)
         }
-        YLog.info(tag = TAG, msg = "Broadcast receiver registered for PowerAmp")
+        Log.i(TAG, "Broadcast receiver registered for PowerAmp")
     }
 
-    private fun hookMediaSession() {
-        "android.media.session.MediaSession".toClass().resolve().apply {
-            firstMethod {
-                name = "setMetadata"
-                parameters(android.media.MediaMetadata::class.java)
-            }.hook {
-                after {
-                    if (appContext?.packageName in RuntimeBridge.settings.players) {
-                        (args[0] as? android.media.MediaMetadata)?.let { metadata ->
-                            RuntimeBridge.captureArtwork(metadata)
-                            (instance as? android.media.session.MediaSession)?.let { session -> appContext?.let { PreferenceReporter.metadata(it, session, metadata) } }
-                        }
-                    }
-                }
+    private fun hookMediaSession(context: Context, hooks: MethodHooks) {
+        val sessionType = MediaSession::class.java
+        hooks.install(sessionType.getMethod("setMetadata", MediaMetadata::class.java), after = { call ->
+            if (context.packageName in RuntimeBridge.settings.players) {
+                val metadata = call.args[0] as? MediaMetadata ?: return@install
+                RuntimeBridge.captureArtwork(metadata)
+                PreferenceReporter.metadata(context, call.instance as MediaSession, metadata)
             }
-
-            firstMethod {
-                name = "setPlaybackState"
-                parameters(PlaybackState::class.java)
-            }.hook {
-                after {
-                    runCatching {
-                        val state = args[0] as? PlaybackState ?: return@runCatching
-                        if (appContext?.packageName !in RuntimeBridge.settings.players) return@runCatching
-                        (instance as? android.media.session.MediaSession)?.let { session -> appContext?.let { PreferenceReporter.playback(it, session, state) } }
-                        RuntimeBridge.reportPlayback(state)
-                        provider?.player?.setPlaybackState(state)
-                    }.onFailure { error ->
-                        YLog.error(tag = TAG, msg = "Failed to handle PowerAmp playback state callback", e = error)
-                    }
-                }
-            }
-        }
-        YLog.info(tag = TAG, msg = "MediaSession hooked for PowerAmp")
+        })
+        hooks.install(sessionType.getMethod("setPlaybackState", PlaybackState::class.java), after = { call ->
+            val state = call.args[0] as? PlaybackState ?: return@install
+            if (context.packageName !in RuntimeBridge.settings.players) return@install
+            runCatching {
+                PreferenceReporter.playback(context, call.instance as MediaSession, state)
+                RuntimeBridge.reportPlayback(state)
+                provider?.player?.setPlaybackState(state)
+            }.onFailure { Log.e(TAG, "Failed to handle PowerAmp playback state callback", it) }
+        })
+        Log.i(TAG, "MediaSession hooked for PowerAmp")
     }
 
     private fun handleTrackChange(intent: Intent) {
@@ -152,7 +130,7 @@ object PowerAmp : YukiBaseHooker(), DownloadCallback {
         if (identity == currentSongId) return
         currentSongId = identity
 
-        YLog.debug(tag = TAG, msg = "Track changed: $title - $artist")
+        Log.d(TAG, "Track changed: $title - $artist")
 
         provider?.player?.setSong(Song(name = title, artist = artist))
 
@@ -227,7 +205,7 @@ object PowerAmp : YukiBaseHooker(), DownloadCallback {
                 }
             }
         } catch (e: Exception) {
-            YLog.error(tag = TAG, msg = "Failed to fetch lyrics", e = e)
+            Log.e(TAG, "Failed to fetch lyrics", e)
             null
         }
     }
@@ -240,16 +218,16 @@ object PowerAmp : YukiBaseHooker(), DownloadCallback {
         if (newSong != null && newSong.lyrics?.isNotEmpty() == true) {
             provider?.player?.setSong(newSong)
             RuntimeBridge.report(newSong, source, DownloadManager.currentAudioPath, "已发送歌词到词幕")
-            YLog.info(tag = TAG, msg = "成功为 PowerAmp 加载歌词，数据源=$source，共 ${newSong.lyrics?.size} 行")
+            Log.i(TAG, "成功为 PowerAmp 加载歌词，数据源=$source，共 ${newSong.lyrics?.size} 行")
         } else {
             RuntimeBridge.report(Song(name = lastTrackIntent?.getStringExtra("title"), artist = lastTrackIntent?.getStringExtra("artist")), "", DownloadManager.currentAudioPath, "未找到可用歌词")
-            YLog.debug(tag = TAG, msg = "PowerAmp 云端和本地均未找到歌词")
+            Log.d(TAG, "PowerAmp 云端和本地均未找到歌词")
         }
     }
 
     override fun onDownloadFailed(e: Exception) {
         RuntimeBridge.report(Song(name = lastTrackIntent?.getStringExtra("title"), artist = lastTrackIntent?.getStringExtra("artist")), "", DownloadManager.currentAudioPath, "歌词匹配失败：${e.javaClass.simpleName}", true)
-        YLog.error(tag = TAG, msg = "PowerAmp 歌词搜索失败: ${e.message}")
+        Log.e(TAG, "PowerAmp 歌词搜索失败: ${e.message}")
     }
 
     private fun LyricsResult.toSong() = Song().apply {
@@ -260,11 +238,11 @@ object PowerAmp : YukiBaseHooker(), DownloadCallback {
         duration = normalizedLyrics.lastOrNull()?.end ?: 0L
     }
 
-    private fun release() {
+    internal fun release() {
         trackReceiver?.let { appContext?.unregisterReceiver(it) }
         trackReceiver = null
         provider?.unregister()
         provider = null
-        YLog.info(tag = TAG, msg = "PowerAmp provider released")
+        Log.i(TAG, "PowerAmp provider released")
     }
 }

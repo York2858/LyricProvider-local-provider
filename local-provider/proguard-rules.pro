@@ -1,10 +1,7 @@
 # 保留 Xposed 入口和 Hook 类
--keep class io.github.proify.lyricon.localprovider.xposed.HookEntry
+-keep class io.github.proify.lyricon.localprovider.xposed.HookEntry { *; }
 -keep class io.github.proify.lyricon.localprovider.xposed.LocalProvider
-
-# 保留 YukiHookAPI 及其依赖
--keep class com.highcapable.yukihookapi.** { *; }
--keep class com.highcapable.kavaref.** { *; }
+-dontwarn io.github.libxposed.annotation.**
 
 # 保留 TagLib（内嵌歌词需要）
 -keep class com.kyant.taglib.** { *; }

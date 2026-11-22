@@ -146,9 +146,21 @@ object AppleMusicTtmlParser {
         if (pElements.isEmpty()) return emptyList()
 
         val lines = mutableListOf<ParsedLine>()
+        val translations = mutableListOf<Triple<Long, Long, String>>()
         var fallbackStart = 0L
 
         for (element in pElements) {
+            // Catalogue files inline the translation as its own <p itunes:songPart="Translation">.
+            if ((attribute(element, "itunes:songPart") ?: attribute(element, "songPart"))
+                    .equals("Translation", ignoreCase = true)
+            ) {
+                val text = extractText(element).trim()
+                val start = parseTimestamp(attribute(element, "begin"))
+                val end = parseTimestamp(attribute(element, "end")) ?: start
+                if (start != null && end != null && text.isNotEmpty()) translations += Triple(start, end, text)
+                continue
+            }
+
             val lineKey = attribute(element, "itunes:key") ?: attribute(element, "key")
             val lineAgent = attribute(element, "ttm:agent") ?: attribute(element, "agent")
             val lineStart = parseTimestamp(attribute(element, "begin")) ?: fallbackStart
@@ -166,8 +178,7 @@ object AppleMusicTtmlParser {
             val tempWords = parseWords(
                 lineElement = element,
                 lineStart = lineStart,
-                lineAgent = lineAgent,
-                preserveSpaces = separateAuxiliaryRoles
+                lineAgent = lineAgent
             )
 
             val words = if (tempWords.isNotEmpty()) {
@@ -207,14 +218,19 @@ object AppleMusicTtmlParser {
             fallbackStart = max(fallbackStart, lineEnd)
         }
 
-        return lines
+        if (translations.isEmpty()) return lines
+        return lines.map { line ->
+            if (!line.translation.isNullOrBlank()) return@map line
+            val match = translations.firstOrNull { it.first == line.start }
+                ?: translations.firstOrNull { it.first < line.end && it.second > line.start }
+            if (match == null) line else line.copy(translation = match.third)
+        }
     }
 
     private fun parseWords(
         lineElement: Element,
         lineStart: Long,
-        lineAgent: String?,
-        preserveSpaces: Boolean
+        lineAgent: String?
     ): List<TempWord> {
         val words = mutableListOf<TempWord>()
         var cursor = lineStart
@@ -222,8 +238,14 @@ object AppleMusicTtmlParser {
 
         for (index in 0 until children.length) {
             val child = children.item(index)
-            if (preserveSpaces && child.nodeType == Node.TEXT_NODE && child.nodeValue.isNotEmpty()
-                && child.nodeValue.isBlank() && words.isNotEmpty() && !words.last().text.endsWith(' ')) {
+            val text = child.nodeValue.orEmpty()
+            // A space on the same line separates words; newlines/tabs are only XML indentation
+            // and must not split syllables ("He" + "llo" stays "Hello").
+            if ((child.nodeType == Node.TEXT_NODE || child.nodeType == Node.CDATA_SECTION_NODE) &&
+                text.isBlank() && text.none { it == '\n' || it == '\r' || it == '\t' } &&
+                text.any { it == ' ' || it == ' ' } &&
+                words.isNotEmpty() && !words.last().text.endsWith(' ')
+            ) {
                 words[words.lastIndex] = words.last().copy(text = words.last().text + " ")
             }
             cursor = collectWords(

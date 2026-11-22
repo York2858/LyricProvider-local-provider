@@ -6,12 +6,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.proify.lyricon.localprovider">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- LSPosed can scope the module to any installed player. Resolve those packages before granting provider visibility. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <queries>
         <package android:name="io.github.proify.lyricon" />
         <package android:name="com.android.systemui" />
         <package android:name="com.lonx.lyrico" />
         <package android:name="com.lonx.lyrico.debug" />
-        <package android:name="org.lsposed.manager" />
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.APP_MUSIC" /></intent>
         <intent><action android:name="android.media.browse.MediaBrowserService" /></intent>
         <package android:name="yos.music.player" />
@@ -23,6 +24,7 @@
 
     <application
         android:allowBackup="false"
+        android:description="@string/xposed_description"
         android:networkSecurityConfig="@xml/provider_network_security"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -38,29 +40,8 @@
         </activity>
         <receiver android:name=".data.PreferenceWakeReceiver" android:exported="true" />
         <provider android:name=".data.StateProvider"
-            android:authorities="io.github.proify.lyricon.localprovider.state"
+            android:authorities="${applicationId}.state;${applicationId}.XposedService"
             android:exported="true" android:grantUriPermissions="true" />
-
-        <!-- Xposed 插件元数据 -->
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-
-        <meta-data
-            android:name="xposeddescription"
-            android:value="@string/xposed_description" />
-
-        <meta-data
-            android:name="xposedminversion"
-            android:value="93" />
-
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/xposed_scope" />
-
-        <meta-data
-            android:name="xposedsharedprefs"
-            android:value="true" />
 
         <!-- Lyricon 插件元数据 -->
         <meta-data

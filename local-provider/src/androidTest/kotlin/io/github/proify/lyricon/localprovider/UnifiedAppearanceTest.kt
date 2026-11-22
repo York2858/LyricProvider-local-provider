@@ -74,7 +74,6 @@ class UnifiedAppearanceTest {
                 val nav=MainActivity::class.java.getDeclaredField("nav").apply { isAccessible=true }.get(activity) as ViewGroup
                 visible(tools); visible(nav); assertTrue(tools.bottom<=nav.top)
             }
-            "players" -> assertTrue("Player rows need an app icon",views.any { it.tag=="playerIcon" })
             "settings" -> visible(views.filterIsInstance<TextView>().single { it.text.toString().startsWith("LyricProvider  ") })
             "appearance" -> {
                 visible(views.filterIsInstance<TextView>().single { it.text.toString()=="恢复外观默认值" })
@@ -96,13 +95,12 @@ class UnifiedAppearanceTest {
         val originals=fixtures.associate { f -> File(context.filesDir,"selected-lyrics/${f.id}.json").let { it to it.takeIf { it.exists() }?.readBytes() } }
         try {
             fixtures.forEach { SavedLyrics(context).save(it) }
-            ProviderStore(context).update { it.copy(players=it.players+"ui.qa.player") }
             ProviderStore(context).report(RuntimeSnapshot(player="com.neutroncode.mp",updatedAt=System.currentTimeMillis(),song=song,album="蓝色手记",source="QQMusicProvider",message="本地未命中 · 云端已补全",artwork=artwork))
             for(dark in listOf(false,true)) for(glass in listOf(false,true)) {
                 appearance.edit().putString("mode",if(dark) "dark" else "light").putBoolean("glass",glass).putBoolean("monet",false).commit()
                 val activity=launchTestActivity()
                 try {
-                    for(page in listOf("home","search","library","settings","appearance","folders","players","cloud","matching","rules","logs","diagnosis","saving")) {
+                    for(page in listOf("home","search","library","settings","appearance","folders","cloud","matching","rules","logs","diagnosis","saving")) {
                         inst.runOnMainSync {
                             if(page=="search") {
                                 call(activity,"prepareSearch")
@@ -128,11 +126,11 @@ class UnifiedAppearanceTest {
                             val views=all(activity.window.decorView)
                             val title=views.filterIsInstance<TextView>().firstOrNull { it.text.toString()==when(page) {
                                 "home" -> "当前歌词"; "search" -> "搜索歌词"; "library" -> "歌词库"; "settings" -> "设置"; "appearance" -> "外观与布局"; "folders" -> "歌词目录"
-                                "players" -> "播放器管理"; "cloud" -> "云端歌词源"; "matching" -> "匹配评分规则"; "rules" -> "歌词过滤"; "logs" -> "运行记录"; "saving" -> "保存规则"; else -> "匹配详情"
+                                "cloud" -> "云端歌词源"; "matching" -> "匹配评分规则"; "rules" -> "歌词过滤"; "logs" -> "运行记录"; "saving" -> "保存规则"; else -> "匹配详情"
                             } }
                             assertNotNull("Missing page heading $page",title)
                             assertTrue(title!!.getGlobalVisibleRect(Rect()))
-                            if(page in listOf("settings","appearance","cloud","players","saving")) {
+                            if(page in listOf("settings","appearance","cloud","saving")) {
                                 assertFalse("Old switches leaked into $page",views.any { it is com.google.android.material.switchmaterial.SwitchMaterial })
                             }
                         }

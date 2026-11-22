@@ -8,7 +8,6 @@ import com.android.build.api.dsl.ApplicationExtension
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.ksp)
     kotlin("plugin.serialization") version "2.1.21"
 }
 
@@ -24,8 +23,8 @@ configure<ApplicationExtension> {
         minSdk = 27
         targetSdk = 36
         testInstrumentationRunner = providers.gradleProperty("localProviderTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
-        versionCode = 4
-        versionName = "1.1.0"
+        versionCode = 7
+        versionName = "1.1.1"
 
         ndk {
             abiFilters.add("arm64-v8a")
@@ -105,17 +104,14 @@ dependencies {
     implementation(project(":share:cloudlyric"))
 
     implementation(libs.lyricon.provider)
-    implementation(libs.yukihookapi.api)
-    implementation(libs.kavaref.core)
-    implementation(libs.kavaref.extension)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.material.color.utilities)
     implementation(libs.taglib)      // 内嵌歌词需要
-    compileOnly(libs.xposed.api)
-    ksp(libs.yukihookapi.ksp.xposed)
+    compileOnly(libs.libxposed.api)
+    implementation(libs.libxposed.service)
     testImplementation(libs.junit)
     androidTestImplementation(libs.okhttp)
     androidTestImplementation(libs.androidx.junit)

@@ -116,18 +116,17 @@ class ImmersiveFavoriteTest {
 
     @Test fun providerApiRejectsDisabledPlayersAndDoesNotWriteOnQuery() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val settings = ProviderStore(context)
-        val old = settings.settings()
+        val old = PlayerScope.players
         val prefs = context.getSharedPreferences("playback_preferences", 0)
         val previous = prefs.getString("records", null)
         val enabled = prefs.getBoolean("enabled", true)
         val data = Bundle().apply { putString("player", "fixture.player"); putString("title", "Immersive favorite fixture") }
         try {
             prefs.edit().remove("records").putBoolean("enabled", true).commit()
-            settings.update { it.copy(players = it.players - "fixture.player") }
+            PlayerScope.applyScope(context, old.orEmpty() - "fixture.player")
             val api = ImmersiveFavoriteStore(context)
             assertFalse(api.call(data).getBoolean("accepted"))
-            settings.update { it.copy(players = it.players + "fixture.player") }
+            PlayerScope.applyScope(context, old.orEmpty() + "fixture.player")
             assertTrue(api.call(data).getBoolean("accepted"))
             assertTrue(PreferenceRecordStore(context).records().isEmpty())
             data.putBoolean("favorite", true)
@@ -137,7 +136,7 @@ class ImmersiveFavoriteTest {
             assertFalse(api.call(data).getBoolean("accepted"))
             assertEquals(true, PreferenceRecordStore(context).records().single().favorite)
         } finally {
-            settings.update { old }
+            PlayerScope.applyScope(context, old)
             prefs.edit().apply { if (previous == null) remove("records") else putString("records", previous) }
                 .putBoolean("enabled", enabled).commit()
         }

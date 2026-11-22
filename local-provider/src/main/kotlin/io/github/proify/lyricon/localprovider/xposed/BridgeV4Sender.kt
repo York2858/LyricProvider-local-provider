@@ -3,6 +3,7 @@ package io.github.proify.lyricon.localprovider.xposed
 import android.content.Context
 import android.content.Intent
 import android.media.session.PlaybackState
+import android.os.SystemClock
 import io.github.proify.lyricon.lyric.model.RichLyricLine
 import io.github.proify.lyricon.lyric.model.Song
 import java.util.Locale
@@ -15,10 +16,16 @@ internal object BridgeV4Sender {
     private const val PROTOCOL_VERSION = 4
     private const val EVENT_TRACK_CHANGED = "trackChanged"
     private const val EVENT_LYRIC_READY = "lyricReady"
+    private const val PLAYBACK_DEDUP_WINDOW_MS = 750L
     @Volatile private var generation: Long = 0L
+    private val playbackLock = Any()
+    private var lastPlayback: PlaybackSnapshot? = null
 
     fun sendTrack(context: Context, playerPackage: String, song: Song) {
-        generation += 1L
+        synchronized(playbackLock) {
+            generation += 1L
+            lastPlayback = null
+        }
         send(context, playerPackage, song, EVENT_TRACK_CHANGED, null, null)
     }
 
@@ -38,12 +45,33 @@ internal object BridgeV4Sender {
 
     fun sendPlaybackState(context: Context, playerPackage: String, state: PlaybackState) {
         if (!isSupportedPlayer(playerPackage)) return
+        val capturedAt = SystemClock.elapsedRealtime()
+        synchronized(playbackLock) {
+            if (isRedundantPlayback(state, capturedAt)) return
+            lastPlayback = PlaybackSnapshot(
+                state = state.state,
+                speed = state.playbackSpeed,
+                lastPositionUpdateTime = state.lastPositionUpdateTime,
+                capturedAt = capturedAt
+            )
+        }
         val intent = baseIntent(context, playerPackage, EVENT_TRACK_CHANGED)
             .putExtra("playbackState", state.state)
             .putExtra("playbackPosition", state.position)
             .putExtra("playbackSpeed", state.playbackSpeed)
             .putExtra("playbackLastPositionUpdateTime", state.lastPositionUpdateTime)
         context.sendBroadcast(intent)
+    }
+
+    private fun isRedundantPlayback(current: PlaybackState, capturedAt: Long): Boolean {
+        val previous = lastPlayback ?: return false
+        val age = capturedAt - previous.capturedAt
+        if (age !in 0..PLAYBACK_DEDUP_WINDOW_MS ||
+            current.state != previous.state ||
+            current.playbackSpeed != previous.speed
+        ) return false
+
+        return current.lastPositionUpdateTime == previous.lastPositionUpdateTime
     }
 
     private fun send(
@@ -126,4 +154,11 @@ internal object BridgeV4Sender {
         val centiseconds = totalCentiseconds % 100L
         return "%02d:%02d.%02d".format(Locale.ROOT, minutes, seconds, centiseconds)
     }
+
+    private data class PlaybackSnapshot(
+        val state: Int,
+        val speed: Float,
+        val lastPositionUpdateTime: Long,
+        val capturedAt: Long
+    )
 }

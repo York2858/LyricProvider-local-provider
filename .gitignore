@@ -31,4 +31,5 @@ Thumbs.db
 # Local agent instructions, docs and UI review artifacts
 /AGENTS.md
 /VERSIONING.md
+/BUILD-ENVIRONMENT.local.md
 /docs/ui-*/

@@ -22,15 +22,14 @@ class PreferenceRecordsIntegrationTest {
     private val context get()=inst.targetContext
     private fun await(check:()->Boolean){val deadline=System.currentTimeMillis()+10000;while(!check()){runBlocking { PlayerPreferenceClient.collectPlayer(context, context.packageName) };assertTrue("Timed out",System.currentTimeMillis()<deadline);Thread.sleep(100)}}
     @Test fun capturesRatingClearsAndPreservesPendingWorkAcrossLateResults() {
-        val settings=ProviderStore(context)
-        val old=settings.settings()
+        val oldScope = PlayerScope.players
         val prefs=context.getSharedPreferences("playback_preferences",0)
         val oldRecords=prefs.getString("records",null)
         val records=PreferenceRecordStore(context)
         var session:MediaSession?=null
         try {
             prefs.edit().remove("records").putBoolean("enabled",true).commit()
-            settings.update{it.copy(players=it.players+context.packageName)}
+            PlayerScope.applyScope(context, oldScope.orEmpty() + context.packageName)
             RuntimeBridge.initialize(context){}
             await { context.packageName in RuntimeBridge.settings.players }
             session=MediaSession(context,"Preference fixture")
@@ -51,13 +50,13 @@ class PreferenceRecordsIntegrationTest {
             records.applyResult(current.id,current.revision,true,"ok")
             assertEquals("written",records.records().single().status)
         }finally{
-            session?.release();settings.update{old}
+            session?.release()
+            PlayerScope.applyScope(context, oldScope)
             if(oldRecords==null)prefs.edit().remove("records").commit()else prefs.edit().putString("records",oldRecords).commit()
         }
     }
     @Test fun rapidProgressDoesNotCancelRatingAndDeletedWorkStaysDeleted() {
-        val settings = ProviderStore(context)
-        val old = settings.settings()
+        val oldScope = PlayerScope.players
         val prefs = context.getSharedPreferences("playback_preferences",0)
         val oldRecords = prefs.getString("records",null)
         val oldEnabled = prefs.getBoolean("enabled",true)
@@ -65,7 +64,7 @@ class PreferenceRecordsIntegrationTest {
         val session = MediaSession(context,"Preference progress fixture")
         try {
             prefs.edit().remove("records").putBoolean("enabled",true).commit()
-            settings.update { it.copy(players=it.players+context.packageName) }
+            PlayerScope.applyScope(context, oldScope.orEmpty() + context.packageName)
             RuntimeBridge.initialize(context) {}
             await { context.packageName in RuntimeBridge.settings.players }
             val metadata = MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_MEDIA_ID,"progress-fixture")
@@ -84,7 +83,8 @@ class PreferenceRecordsIntegrationTest {
             records.observe(PreferenceObservation(context.packageName,"progress-fixture","Progress fixture",rating=80))
             assertEquals(80,records.records().single { it.id==current.id }.rating)
         } finally {
-            session.release(); settings.update { old }
+            session.release()
+            PlayerScope.applyScope(context, oldScope)
             prefs.edit().putBoolean("enabled",oldEnabled).apply {
                 if(oldRecords==null)remove("records") else putString("records",oldRecords)
             }.commit()
@@ -93,7 +93,7 @@ class PreferenceRecordsIntegrationTest {
 
     @Test fun managementPageCollectsRetainedOutboxWithoutANewPlaybackEvent() {
         val settings = ProviderStore(context)
-        val oldSettings = settings.settings()
+        val oldScope = PlayerScope.players
         val prefs = context.getSharedPreferences("playback_preferences",0)
         val oldRecords = prefs.getString("records",null)
         val oldEnabled = prefs.getBoolean("enabled",true)
@@ -101,7 +101,7 @@ class PreferenceRecordsIntegrationTest {
         val oldOutbox = outbox.all.toMap()
         try {
             prefs.edit().remove("records").putBoolean("enabled",true).commit()
-            settings.update { it.copy(players=it.players+context.packageName) }
+            PlayerScope.applyScope(context, oldScope.orEmpty() + context.packageName)
             RuntimeBridge.initialize(context) {}
             await { context.packageName in RuntimeBridge.settings.players }
             val observation = PreferenceObservation(context.packageName,"retained-fixture","Retained delivery fixture",rating=100)
@@ -114,7 +114,7 @@ class PreferenceRecordsIntegrationTest {
             await { PreferenceRecordStore(context).records().any { it.id==observation.identity() && it.rating==100 } }
             await { !outbox.contains(key) }
         } finally {
-            settings.update { oldSettings }
+            PlayerScope.applyScope(context, oldScope)
             prefs.edit().putBoolean("enabled",oldEnabled).apply {
                 if(oldRecords==null)remove("records") else putString("records",oldRecords)
             }.commit()

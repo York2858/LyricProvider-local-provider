@@ -59,6 +59,9 @@ object RuntimeBridge {
     }
     @Volatile private var lastPlayback: io.github.proify.lyricon.localprovider.preview.PlaybackSnapshot? = null
     @Volatile private var previewUntil = 0L
+    fun isPlaybackPreviewActive(): Boolean =
+        android.os.SystemClock.elapsedRealtime() < previewUntil
+
     fun reportPlayback(state: android.media.session.PlaybackState) {
         val app = context ?: return
         val metadata = trackMetadata
@@ -89,10 +92,6 @@ object RuntimeBridge {
         context = app.applicationContext
         io.github.proify.lyricon.localprovider.xposed.PlayerFavoriteReceiver.initialize(app.applicationContext)
         onReload = reload
-        runCatching {
-            val cached = app.getSharedPreferences("local_provider_runtime_cache", Context.MODE_PRIVATE).getString("settings", null)
-            if (cached != null) settings = ProviderStore.json.decodeFromString<ProviderSettings>(cached)
-        }
         refresh(false)
         receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -109,6 +108,10 @@ object RuntimeBridge {
             applyConfig(app, result, reload)
         }.onFailure {
             android.util.Log.w("LocalProvider", "Module settings unavailable: ${it.javaClass.simpleName}")
+            if (it is SecurityException && settings.players.isNotEmpty()) {
+                settings = ProviderSettings()
+                if (reload) onReload?.invoke()
+            }
             if (recoveryJob?.isActive != true) recoveryJob = scope.launch {
                 runCatching { applyConfig(app, ModuleConnection.call(app, "config"), true) }
             }
@@ -118,7 +121,7 @@ object RuntimeBridge {
     @Synchronized private fun applyConfig(app: Context, result: Bundle, reload: Boolean) {
         val next = ProviderStore.json.decodeFromString<ProviderSettings>(result.getString("json") ?: return)
         val version = result.getLong("retry")
-        val changed = next.revision != settings.revision || version != retryVersion
+        val changed = next != settings || version != retryVersion
         val wasPreviewing = android.os.SystemClock.elapsedRealtime() < previewUntil
         previewUntil = result.getLong("previewUntil")
         settings = next; retryVersion = version
@@ -127,8 +130,6 @@ object RuntimeBridge {
             ProviderStore.json.decodeFromString<List<PreferenceObservation>>(raw).filter { it.player == app.packageName }
                 .forEach { value -> value.favorite?.let { journal.write(value, it, seed = true) } }
         }
-        app.getSharedPreferences("local_provider_runtime_cache", Context.MODE_PRIVATE).edit()
-            .putString("settings", ProviderStore.json.encodeToString(next)).apply()
         if (reload && !wasPreviewing) lastPlayback?.takeIf { it.track == trackKey(trackMetadata.title, trackMetadata.artist) }?.let(::publishPlayback)
         if (reload && changed) onReload?.invoke()
     }

@@ -5,14 +5,6 @@
   -->
 
 <resources>
-    <string-array name="xposed_scope">
-        <item>yos.music.player</item>
-        <item>com.neutroncode.mp</item>
-        <item>com.maxmpz.audioplayer</item>
-        <item>ink.trantor.coneplayer</item>
-        <item>ink.trantor.coneplayer.gp</item>
-    </string-array>
-
     <string-array name="lyricon_module_tags">
         <item>$syllable</item>
         <item>$translation</item>

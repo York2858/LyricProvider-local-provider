@@ -13,7 +13,7 @@ class ImmersiveFavoriteStore(private val context: Context) {
         require(player.length <= 300 && title.isNotBlank() && title.length <= 2000 &&
             artist.length <= 2000 && album.length <= 2000 && mediaId.length <= 4000)
         val records = PreferenceRecordStore(context)
-        if (player !in ProviderStore(context).settings().players) return rejected("请在本地歌词服务中启用当前播放器")
+        if (player !in ProviderStore(context).settings().players) return rejected("请在 LSPosed 作用域中勾选当前播放器")
         val value = PreferenceObservation(player, mediaId, title, artist, album, data.getLong("duration"))
         if (data.containsKey("favorite")) {
             if (!records.enabled()) return rejected("请先开启本地歌词服务的收藏与评分记录")

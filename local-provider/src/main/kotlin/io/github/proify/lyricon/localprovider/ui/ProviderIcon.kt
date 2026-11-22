@@ -70,7 +70,6 @@ class ProviderIcon(private val name: String, color: Int) : Drawable() {
             "info" -> { canvas.drawCircle(12f,12f,9f,paint); path(12f,11f,12f,17f); canvas.drawCircle(12f,7f,.6f,paint) }
             "filter" -> path(3f,4f,21f,4f,14f,12f,14f,21f,10f,18f,10f,12f,3f,4f)
             "save" -> { path(5f,3f,17f,3f,21f,7f,21f,21f,3f,21f,3f,3f,5f,3f); path(7f,3f,7f,9f,16f,9f,16f,3f); path(7f,21f,7f,15f,17f,15f,17f,21f) }
-            "player" -> { canvas.drawArc(4f,4f,20f,20f,180f,180f,false,paint); path(4f,12f,4f,20f,8f,20f,8f,13f,4f,13f); path(20f,12f,20f,20f,16f,20f,16f,13f,20f,13f) }
             "palette" -> { canvas.drawOval(3f,3f,21f,21f,paint); canvas.drawCircle(8f,8f,1f,paint); canvas.drawCircle(14f,6f,1f,paint); canvas.drawCircle(18f,11f,1f,paint); path(14f,20f,12f,15f,17f,15f) }
             "cloud" -> { canvas.drawArc(5f,5f,17f,17f,170f,250f,false,paint); canvas.drawArc(13f,10f,23f,20f,-95f,210f,false,paint); path(5f,20f,18f,20f); canvas.drawArc(1f,12f,10f,20f,90f,190f,false,paint) }
             else -> { path(12f,5f,12f,19f); path(5f,12f,19f,12f) }

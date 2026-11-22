@@ -53,7 +53,13 @@ object LyricNormalizer {
             if (value.isBlank()) return
 
             if (normalizeComparableText(value) in mainComparableTexts) return
-            val target = if (romanization ?: (containsCjk(mainText) && isLikelyRomaText(value))) {
+            // Halcyon's rule: a Latin companion row is only a reading when the block proves it —
+            // the main row has kana, a third row exists, or the pair has a pinyin/romaji shape.
+            // Otherwise an English row under a Chinese line is a translation, not "romaji".
+            val inferredRoma = containsCjk(mainText) && isLikelyRomaText(value) &&
+                (cluster.size >= 3 || containsKana(mainText) || containsHangul(mainText) ||
+                    isLikelyWholeLinePronunciation(value, mainText))
+            val target = if (romanization ?: inferredRoma) {
                 romaCandidates
             } else {
                 translationCandidates
@@ -156,6 +162,28 @@ object LyricNormalizer {
         return containsLatinLetter(text) && !containsCjk(text)
     }
 
+    /**
+     * A two-row block has no third row to prove that the Latin line is a reading, so the pair
+     * must look like pinyin/romaji (short lower-case syllables) and never like plain English.
+     */
+    private fun isLikelyWholeLinePronunciation(text: String, primaryText: String): Boolean {
+        if (!isLikelyRomaText(text)) return false
+        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.size < 2) return false
+        val obviousEnglish = setOf(
+            "a", "an", "and", "are", "can", "for", "from", "i", "in", "is", "it",
+            "me", "my", "not", "of", "on", "that", "the", "this", "to", "we", "what",
+            "when", "will", "with", "you", "your"
+        )
+        if (words.any { it.lowercase(Locale.ROOT) in obviousEnglish }) return false
+        if (containsKana(primaryText)) return true
+        val hasToneMark = text.any { it in "āēīōūǖáéíóúǎěǐǒǔàèìòùǜ" }
+        return hasToneMark || (
+            text == text.lowercase(Locale.ROOT) &&
+                words.all { it.count { char -> char.isLetter() } in 1..8 }
+            )
+    }
+
     private fun isTimingClose(a: RichLyricLine, b: RichLyricLine): Boolean {
         return kotlin.math.abs(a.begin - b.begin) <= 1500L
                 && kotlin.math.abs(a.end - b.end) <= 2000L
@@ -178,6 +206,10 @@ object LyricNormalizer {
 
     private fun containsKana(text: String): Boolean {
         return text.any { it in '\u3040'..'\u30ff' }
+    }
+
+    private fun containsHangul(text: String): Boolean {
+        return text.any { it in '\u1100'..'\u11ff' || it in '\u3130'..'\u318f' || it in '\uac00'..'\ud7af' }
     }
 
     private fun normalizeComparableText(text: String?): String {

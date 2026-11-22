@@ -63,9 +63,10 @@ class PlayerFavoriteSetupTest {
     @Test fun prepare() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = ProviderStore(context)
+        store.connectPlayers()
+        check("io.github.proify.lyricon" in store.settings().players) { "Select the Lyricon fixture in LSPosed scope before running this test" }
         val backup = context.getSharedPreferences("favorite_transport_test_backup", 0)
         if (!backup.contains("settings")) backup.edit().putString("settings", ProviderStore.json.encodeToString(store.settings())).commit()
-        store.update { it.copy(players = it.players + "io.github.proify.lyricon") }
     }
 
     @Test fun restore() {

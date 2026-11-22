@@ -21,8 +21,7 @@ data class ProviderSettings(
         LyricFolder("/storage/emulated/0/Download", "Download")
     ),
     val files: List<LyricFolder> = emptyList(),
-    val players: Set<String> = DEFAULT_PLAYERS,
-    val knownPlayers: Set<String> = DEFAULT_PLAYERS,
+    val players: Set<String> = emptySet(),
     val disabledSources: Set<String> = emptySet(),
     val exactRules: List<String> = emptyList(),
     val keywordRules: List<String> = emptyList(),
@@ -34,14 +33,7 @@ data class ProviderSettings(
     val appleConfigured: Boolean = false,
     val matchRules: io.github.proify.lyricon.localprovider.search.MatchRules = io.github.proify.lyricon.localprovider.search.MatchRules(),
     val preferExternalLyrics: Boolean = false
-) {
-    companion object {
-        val DEFAULT_PLAYERS = setOf(
-            "yos.music.player", "com.neutroncode.mp", "com.maxmpz.audioplayer",
-            "ink.trantor.coneplayer", "ink.trantor.coneplayer.gp"
-        )
-    }
-}
+)
 
 @Serializable
 data class RuntimeSnapshot(

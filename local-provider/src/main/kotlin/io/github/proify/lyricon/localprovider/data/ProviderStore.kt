@@ -3,6 +3,7 @@ package io.github.proify.lyricon.localprovider.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -30,19 +31,19 @@ class ProviderStore(private val context: Context) {
         currentPlayback = value
         context.contentResolver.notifyChange(PLAYBACK_URI, null)
     }
-    fun settings(): ProviderSettings = decode(prefs.getString("settings", null), ProviderSettings()).copy(
-        recordPreferences = context.getSharedPreferences("playback_preferences", Context.MODE_PRIVATE).getBoolean("enabled", true))
+    fun settings(): ProviderSettings = decode(prefs.getString("settings", null), ProviderSettings())
+        .copy(players = PlayerScope.players.orEmpty(),
+            recordPreferences = context.getSharedPreferences("playback_preferences", Context.MODE_PRIVATE).getBoolean("enabled", true))
     fun snapshot(): RuntimeSnapshot = decode(prefs.getString("snapshot", null), RuntimeSnapshot())
     fun events(): List<RuntimeEvent> = decode(prefs.getString("events", null), emptyList())
     fun choices(): Map<String, SongChoice> = decode(prefs.getString("choices", null), emptyMap())
     @Synchronized fun update(transform: (ProviderSettings) -> ProviderSettings) {
         val old = settings()
         val transformed = transform(old)
-        val value = transformed.copy(revision = maxOf(System.currentTimeMillis(), old.revision + 1),
-            knownPlayers = old.knownPlayers + old.players + transformed.players)
+        val value = transformed.copy(revision = maxOf(System.currentTimeMillis(), old.revision + 1), players = emptySet())
         prefs.edit().putString("settings", json.encodeToString(value)).commit()
         Catalog.invalidate()
-        refreshHosts(old.players + value.players)
+        refreshHosts(PlayerScope.players.orEmpty())
     }
     @Synchronized fun report(value: RuntimeSnapshot) {
         val previous = snapshot()
@@ -83,14 +84,19 @@ class ProviderStore(private val context: Context) {
     }
     fun retryVersion(): Long = prefs.getLong("retry", 0)
     fun clearEvents() { prefs.edit().remove("events").apply() }
-    private fun refreshHosts(players: Set<String>) {
+    internal fun refreshHosts(players: Set<String>) {
         players.forEach {
             runCatching { context.grantUriPermission(it, URI, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                .onFailure { error -> Log.w("LocalProvider", "Failed to grant provider access to $it", error) }
             context.sendBroadcast(Intent(ACTION_REFRESH).setPackage(it))
         }
         context.contentResolver.notifyChange(URI, null)
     }
-    fun connectPlayers() { refreshHosts(settings().players) }
+    fun connectPlayers() {
+        val previous = PlayerScope.players
+        PlayerScope.refresh(context, force = true)
+        if (previous != null && previous == PlayerScope.players) refreshHosts(previous)
+    }
     private inline fun <reified T> decode(value: String?, fallback: T): T =
         value?.let { runCatching { json.decodeFromString<T>(it) }.getOrNull() } ?: fallback
 }

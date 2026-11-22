@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
+import io.github.libxposed.service.IXposedService
 import kotlinx.serialization.encodeToString
 
 /** Trusted player packages may read configuration and report their own runtime only. */
@@ -14,16 +15,28 @@ class StateProvider : ContentProvider() {
     override fun onCreate() = true
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val app = requireNotNull(context)
+        val callerUid = Binder.getCallingUid()
+        if (method == IXposedService.SEND_BINDER) {
+            // Only a privileged caller may supply the Binder used for the scope allowlist.
+            if (callerUid != Process.SYSTEM_UID && callerUid != 0) {
+                throw SecurityException("Only the Xposed framework may supply a scope service")
+            }
+            val binder = requireNotNull(extras?.getBinder("binder"))
+            PlayerScope.bind(app, binder)
+            return Bundle.EMPTY
+        }
+
         val store = ProviderStore(app)
-        val own = Binder.getCallingUid() == Process.myUid()
-        val packages = app.packageManager.getPackagesForUid(Binder.getCallingUid()).orEmpty().toSet()
+        val own = callerUid == Process.myUid()
+        val packages = callingPackage?.let { setOf(it) } ?: app.packageManager.getPackagesForUid(callerUid).orEmpty().toSet()
+        PlayerScope.refresh(app)
         if (method == "immersive_favorite") {
             if (!own && packages.none { it == "io.github.proify.lyricon" || it == "com.android.systemui" }) {
                 throw SecurityException("Only Lyricon may record immersive favorites")
             }
             return ImmersiveFavoriteStore(app).call(requireNotNull(extras))
         }
-        val trusted = packages.intersect(if (method == "config") store.settings().knownPlayers else store.settings().players)
+        val trusted = packages.intersect(PlayerScope.players.orEmpty())
         if (!own && trusted.isEmpty()) throw SecurityException("Player has not been enabled")
         return when (method) {
             "preference_observe" -> {

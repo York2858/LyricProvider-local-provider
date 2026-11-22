@@ -6,7 +6,7 @@
 package io.github.proify.lyricon.localprovider.xposed
 
 import io.github.proify.lyricon.localprovider.lyrics.LyricTiming
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.util.Log
 import io.github.proify.cloudlyric.CloudLyrics
 import io.github.proify.cloudlyric.provider.LyricsConfig
 import io.github.proify.cloudlyric.provider.apple.AppleMusicProvider
@@ -86,7 +86,7 @@ object DownloadManager {
         return CloudLyrics(
             providers = providers,
             logger = { message ->
-                YLog.warn(tag = TAG, msg = message)
+                Log.w(TAG, message)
             }
         )
     }
@@ -161,9 +161,9 @@ object DownloadManager {
                 }
                 fallbackLocalResult = catalogResult
             }
-            YLog.warn(
-                tag = TAG,
-                msg = "[搜索中] title=${options.trackName}, artist=${options.artistName}, album=${options.albumName}, path=$path"
+            Log.w(
+                TAG,
+                "[搜索中] title=${options.trackName}, artist=${options.artistName}, album=${options.albumName}, path=$path"
             )
 
             // 1. 本地搜索阶段
@@ -178,13 +178,13 @@ object DownloadManager {
                 if (embeddedResult != null) {
                     val payload = ProviderLyrics(EmbeddedProviderPlaceholder, embeddedResult)
                     if (!settings.wordFirst || containsWordLevelLyrics(embeddedResult)) {
-                        YLog.warn(tag = TAG, msg = "命中内嵌逐字歌词，直接返回")
+                        Log.w(TAG, "命中内嵌逐字歌词，直接返回")
                         guardedCallback.onDownloadFinished(listOf(payload))
                         return@launch
                     }
-                    YLog.warn(
-                        tag = TAG,
-                        msg = "内嵌歌词无逐字，记录为回退候选，共 ${embeddedResult.rich.size} 行"
+                    Log.w(
+                        TAG,
+                        "内嵌歌词无逐字，记录为回退候选，共 ${embeddedResult.rich.size} 行"
                     )
                     if (fallbackLocalResult == null) fallbackLocalResult = payload
                 }
@@ -194,13 +194,13 @@ object DownloadManager {
                 if (externalResult != null) {
                     val payload = ProviderLyrics(externalProvider, externalResult)
                     if (!settings.wordFirst || containsWordLevelLyrics(externalResult)) {
-                        YLog.warn(tag = TAG, msg = "命中同目录逐字歌词，直接返回")
+                        Log.w(TAG, "命中同目录逐字歌词，直接返回")
                         guardedCallback.onDownloadFinished(listOf(payload))
                         return@launch
                     }
-                    YLog.warn(
-                        tag = TAG,
-                        msg = "同目录歌词无逐字，记录为回退候选，共 ${externalResult.rich.size} 行"
+                    Log.w(
+                        TAG,
+                        "同目录歌词无逐字，记录为回退候选，共 ${externalResult.rich.size} 行"
                     )
                     if (fallbackLocalResult == null) fallbackLocalResult = payload
                 }
@@ -212,13 +212,13 @@ object DownloadManager {
             if (metadataResult != null) {
                 val payload = ProviderLyrics(externalProvider, metadataResult)
                 if (!settings.wordFirst || containsWordLevelLyrics(metadataResult)) {
-                    YLog.warn(tag = TAG, msg = "命中路径库逐字歌词，直接返回")
+                    Log.w(TAG, "命中路径库逐字歌词，直接返回")
                     guardedCallback.onDownloadFinished(listOf(payload))
                     return@launch
                 }
-                YLog.warn(
-                    tag = TAG,
-                    msg = "路径库歌词无逐字，记录为回退候选，共 ${metadataResult.rich.size} 行"
+                Log.w(
+                    TAG,
+                    "路径库歌词无逐字，记录为回退候选，共 ${metadataResult.rich.size} 行"
                 )
                 if (fallbackLocalResult == null) fallbackLocalResult = payload
             }
@@ -232,7 +232,7 @@ object DownloadManager {
                 val isCloudWordLevel = containsWordLevelLyrics(cloudResult.lyrics)
                 
                 if (isCloudWordLevel) {
-                    YLog.warn(tag = TAG, msg = "云端命中逐字歌词，优先使用: ${cloudResult.provider.id}")
+                    Log.w(TAG, "云端命中逐字歌词，优先使用: ${cloudResult.provider.id}")
                     saveToLrcFile(path, cloudResult.lyrics)
                     guardedCallback.onDownloadFinished(listOf(cloudResult))
                     return@launch
@@ -240,29 +240,29 @@ object DownloadManager {
                 
                 // 云端只是普通歌词，此时如果本地有普通歌词备胎，优先用本地的！
                 if (fallbackLocalResult != null) {
-                    YLog.warn(
-                        tag = TAG,
-                        msg = "云端仅为普通歌词，优先使用本地备胎: ${fallbackLocalResult.provider.id}"
+                    Log.w(
+                        TAG,
+                        "云端仅为普通歌词，优先使用本地备胎: ${fallbackLocalResult.provider.id}"
                     )
                     guardedCallback.onDownloadFinished(listOf(fallbackLocalResult))
                     return@launch
                 }
                 
                 // 云端是普通歌词，且本地完全没有歌词 (例如 WebDAV)
-                YLog.warn(tag = TAG, msg = "本地无歌词，命中云端普通歌词: ${cloudResult.provider.id}")
+                Log.w(TAG, "本地无歌词，命中云端普通歌词: ${cloudResult.provider.id}")
                 guardedCallback.onDownloadFinished(listOf(cloudResult))
                 return@launch
             }
 
             // 3. 云端完全没搜到，但本地有备胎
             if (fallbackLocalResult != null) {
-                YLog.warn(tag = TAG, msg = "云端无可用结果，使用本地备胎: ${fallbackLocalResult.provider.id}")
+                Log.w(TAG, "云端无可用结果，使用本地备胎: ${fallbackLocalResult.provider.id}")
                 guardedCallback.onDownloadFinished(listOf(fallbackLocalResult))
                 return@launch
             }
 
             // 4. 彻底没歌词
-            YLog.warn(tag = TAG, msg = "未找到可用歌词结果")
+            Log.w(TAG, "未找到可用歌词结果")
             guardedCallback.onDownloadFinished(emptyList())
         }
     }
@@ -301,9 +301,9 @@ object DownloadManager {
         val artistIsPlaceholder = normalizedArtist in invalidPlaceholders
         val albumIsPlaceholder = normalizedAlbum in invalidPlaceholders || normalizedAlbum.isBlank()
         if (titleIsPlaceholder && artistIsPlaceholder && albumIsPlaceholder) {
-            YLog.warn(
-                tag = TAG,
-                msg = "跳过无用歌曲: title=${options.trackName}, artist=${options.artistName}, album=${options.albumName}"
+            Log.w(
+                TAG,
+                "跳过无用歌曲: title=${options.trackName}, artist=${options.artistName}, album=${options.albumName}"
             )
             return true
         }
@@ -322,10 +322,10 @@ object DownloadManager {
         try {
             val saved = io.github.proify.lyricon.localprovider.lyrics.CloudLyricsFileSaver.save(
                 java.io.File(audioFilePath), result, settings.overwriteCloud)
-            if (saved) YLog.info(tag = TAG, msg = "云端歌词已完整保存到音乐同目录")
+            if (saved) Log.i(TAG, "云端歌词已完整保存到音乐同目录")
         } catch (error: Exception) {
             // The in-memory result can still be delivered to Lyricon if disk access fails.
-            YLog.error(tag = TAG, msg = "保存云端歌词失败，原文件已保留: ${error.javaClass.simpleName}")
+            Log.e(TAG, "保存云端歌词失败，原文件已保留: ${error.javaClass.simpleName}")
         }
     }
 
@@ -364,9 +364,9 @@ object DownloadManager {
             val searchArtist = normalizeArtist(options.artistName) ?: options.artistName
             val searchAlbum = normalizeAlbum(options.albumName) ?: options.albumName
 
-            YLog.warn(
-                tag = TAG,
-                msg = "[搜索中...] title=$searchTitle, artist=$searchArtist, album=$searchAlbum, durationMs=${options.durationMs}"
+            Log.w(
+                TAG,
+                "[搜索中...] title=$searchTitle, artist=$searchArtist, album=$searchAlbum, durationMs=${options.durationMs}"
             )
             val cloudResults = createCloudLyrics().search {
                 trackName = searchTitle
@@ -384,9 +384,9 @@ object DownloadManager {
                     val lyricDuration = effectiveDurationMs(item.lyrics)
                     val durationScore = durationMatchScore(options.durationMs, lyricDuration)
 
-                    YLog.warn(
-                        tag = TAG,
-                        msg = "Filter check: [${item.provider.id}] ${item.lyrics.trackName} - ${item.lyrics.artistName}" +
+                    Log.w(
+                        TAG,
+                        "Filter check: [${item.provider.id}] ${item.lyrics.trackName} - ${item.lyrics.artistName}" +
                                 "\n标题: ${item.lyrics.trackName} vs $normalizedTitle (Score: $titleScore)" +
                                 "\n歌手: ${item.lyrics.artistName} vs $artistTokens (Score: $artistScore)" +
                                 "\n时长: ${lyricDuration / 1000.0}s vs ${options.durationMs / 1000.0}s (Score: $durationScore)"
@@ -420,9 +420,9 @@ object DownloadManager {
                 "${index + 1}. [${item.provider.id}] ${item.lyrics.trackName} - ${item.lyrics.artistName} [${item.lyrics.albumName}] (${formatDuration(duration)})"
             }
             if (topResults.isNotEmpty()) {
-                YLog.warn(tag = TAG, msg = "云搜索结果:\n${topResults.joinToString("\n")}")
+                Log.w(TAG, "云搜索结果:\n${topResults.joinToString("\n")}")
             } else {
-                YLog.warn(tag = TAG, msg = "云搜索结果为空")
+                Log.w(TAG, "云搜索结果为空")
             }
             
             // 优先获取逐字/对唱歌词，如果找不到，则拿回匹配度最高的普通云端歌词保底
@@ -453,9 +453,9 @@ object DownloadManager {
             val searchArtist = normalizeArtist(options.artistName) ?: options.artistName
             val searchAlbum = normalizeAlbum(options.albumName) ?: options.albumName
 
-            YLog.warn(
-                tag = TAG,
-                msg = "[搜索中...] title=$searchTitle, artist=$searchArtist, album=$searchAlbum, durationMs=${options.durationMs}"
+            Log.w(
+                TAG,
+                "[搜索中...] title=$searchTitle, artist=$searchArtist, album=$searchAlbum, durationMs=${options.durationMs}"
             )
 
             val providers = createCloudProviders()
@@ -476,9 +476,9 @@ object DownloadManager {
                         ).take(3)
                     }.getOrElse { error ->
                         if (error is kotlinx.coroutines.CancellationException) throw error
-                        YLog.warn(
-                            tag = TAG,
-                            msg = "Provider failed: ${provider.id}, reason=${error::class.java.simpleName}: ${error.message.orEmpty()}"
+                        Log.w(
+                            TAG,
+                            "Provider failed: ${provider.id}, reason=${error::class.java.simpleName}: ${error.message.orEmpty()}"
                         )
                         emptyList()
                     }
@@ -510,9 +510,9 @@ object DownloadManager {
                         .maxByOrNull { it.finalScore }
 
                     if (earlyAccepted != null) {
-                        YLog.warn(
-                            tag = TAG,
-                            msg = "提前获的歌词的源: [${earlyAccepted.item.provider.id}] ${earlyAccepted.item.lyrics.trackName} - ${earlyAccepted.item.lyrics.artistName} (score=${earlyAccepted.finalScore})"
+                        Log.w(
+                            TAG,
+                            "提前获的歌词的源: [${earlyAccepted.item.provider.id}] ${earlyAccepted.item.lyrics.trackName} - ${earlyAccepted.item.lyrics.artistName} (score=${earlyAccepted.finalScore})"
                         )
                         return cloudResultToLocal(earlyAccepted.item)
                     }
@@ -529,9 +529,9 @@ object DownloadManager {
                 "${index + 1}. [${item.provider.id}] ${item.lyrics.trackName} - ${item.lyrics.artistName} [${item.lyrics.albumName}] (${formatDuration(duration)})"
             }
             if (topResults.isNotEmpty()) {
-                YLog.warn(tag = TAG, msg = "云搜索结果:\n${topResults.joinToString("\n")}")
+                Log.w(TAG, "云搜索结果:\n${topResults.joinToString("\n")}")
             } else {
-                YLog.warn(tag = TAG, msg = "云搜索结果为空")
+                Log.w(TAG, "云搜索结果为空")
             }
 
             val rawCloudResult = sortedCandidates.firstOrNull { RuntimeBridge.settings.wordFirst && containsWordLevelOrDuetLyrics(it.item.lyrics) }?.item

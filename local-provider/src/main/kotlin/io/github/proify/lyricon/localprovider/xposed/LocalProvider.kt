@@ -14,9 +14,7 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
-import com.highcapable.kavaref.KavaRef.Companion.resolve
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.util.Log
 import com.kyant.taglib.TagLib
 import io.github.proify.lrckit.EnhanceLrcParser
 import io.github.proify.lyricon.localprovider.model.ProviderLyrics
@@ -36,9 +34,8 @@ import java.io.File
 import java.util.Locale
 import io.github.proify.lyricon.localprovider.data.RuntimeBridge
 
-object LocalProvider : YukiBaseHooker(), DownloadCallback {
+object LocalProvider : DownloadCallback {
     private const val TAG = "LocalProvider"
-    private const val POWERAMP_PACKAGE = "com.maxmpz.audioplayer"
     private val LOCAL_PATH_RETRY_DELAYS_MS = longArrayOf(300L, 900L, 1800L)
 
     private val lyricTagRegex by lazy { Regex("(?i)\\b(LYRICS|LYRICS\\d*|USLT)\\b") }
@@ -50,27 +47,20 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
     private var pendingLocalRetry: Job? = null
     private var lastMetadata: MediaMetadata? = null
 
-    override fun onHook() {
-        if (processName == POWERAMP_PACKAGE || packageName == Constants.SYSTEM_UI_PACKAGE) return
-        // YLog.debug(tag = TAG, msg = "========== LocalProvider 已注入，进程名=$processName ==========")
+    private var appContext: Context? = null
+    private var processName = ""
 
-        onAppLifecycle {
-            onCreate {
-                runCatching { initProvider() }
-                    .onFailure { error ->
-                        YLog.error(tag = TAG, msg = "Failed to initialize LocalProvider", e = error)
-                    }
-                runCatching { hookMediaSession() }
-                    .onFailure { error ->
-                        YLog.error(tag = TAG, msg = "Failed to hook MediaSession", e = error)
-                    }
-            }
-            onTerminate { release() }
-        }
+    internal fun start(context: Context, process: String, hooks: MethodHooks) {
+        if (appContext != null) return
+        appContext = context
+        processName = process
+        runCatching { initProvider(context) }
+            .onFailure { Log.e(TAG, "Failed to initialize LocalProvider", it) }
+        runCatching { hookMediaSession(hooks) }
+            .onFailure { Log.e(TAG, "Failed to hook MediaSession", it) }
     }
 
-    private fun initProvider() {
-        val context = appContext ?: return
+    private fun initProvider(context: Context) {
         runCatching { NeutronLyricPublisher.initialize(context) }.onFailure(NeutronLyricPublisher::logFailure)
         RuntimeBridge.initialize(context) {
             if (context.packageName !in RuntimeBridge.settings.players) {
@@ -106,86 +96,68 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
         }
     }
 
-    private fun hookMediaSession() {
-        "android.media.session.MediaSession".toClass().resolve().apply {
-            firstMethod {
-                name = "setPlaybackState"
-                parameters(PlaybackState::class.java)
-            }.hook {
-                before {
-                    if (appContext?.packageName != Constants.NEUTRON_PLAYER_PACKAGE ||
-                        NeutronLyricPublisher.isWritingPlaybackState()) return@before
-                    runCatching {
-                        val session = instance as? MediaSession ?: return@runCatching
-                        val state = args[0] as? PlaybackState ?: return@runCatching
-                        args[0] = NeutronLyricPublisher.preparePlaybackState(session, state)
-                    }.onFailure(NeutronLyricPublisher::logFailure)
-                }
-                after {
-                    if (appContext?.packageName == Constants.NEUTRON_PLAYER_PACKAGE &&
-                        NeutronLyricPublisher.isWritingPlaybackState()) return@after
-                    runCatching {
-                        val state = args[0] as? PlaybackState ?: return@runCatching
-                        if (appContext?.packageName !in RuntimeBridge.settings.players) return@runCatching
-                        (instance as? android.media.session.MediaSession)?.let { session ->
-                            appContext?.let { PreferenceReporter.playback(it, session, state) }
-                        }
-                        RuntimeBridge.reportPlayback(state)
-                        provider?.player?.setPlaybackState(state)
-                        BridgeV4Sender.sendPlaybackState(appContext ?: return@runCatching, processName, state)
-                    }.onFailure { error ->
-                        YLog.error(tag = TAG, msg = "Failed to handle playback state callback", e = error)
-                    }
-                }
-            }
+    private fun hookMediaSession(hooks: MethodHooks) {
+        val sessionType = MediaSession::class.java
+        hooks.install(sessionType.getMethod("setPlaybackState", PlaybackState::class.java),
+            before = ::preparePlaybackState, after = ::publishPlaybackState)
+        hooks.install(sessionType.getMethod("setMetadata", MediaMetadata::class.java),
+            before = ::prepareMetadata, after = ::publishMetadata)
+    }
 
-            firstMethod {
-                name = "setMetadata"
-                parameters("android.media.MediaMetadata")
-            }.hook {
-                before {
-                    if (appContext?.packageName != Constants.NEUTRON_PLAYER_PACKAGE ||
-                        Constants.NEUTRON_PLAYER_PACKAGE !in RuntimeBridge.settings.players ||
-                        NeutronLyricPublisher.isWritingMetadata()
-                    ) return@before
-                    runCatching {
-                        val session = instance as? MediaSession ?: return@runCatching
-                        val metadata = args[0] as? MediaMetadata
-                        val updated = NeutronLyricPublisher.prepare(session, metadata)
-                        if (updated !== metadata) args[0] = updated
-                    }.onFailure(NeutronLyricPublisher::logFailure)
-                }
-                after {
-                    if (appContext?.packageName == Constants.NEUTRON_PLAYER_PACKAGE &&
-                        NeutronLyricPublisher.isWritingMetadata()
-                    ) return@after
-                    runCatching {
-                        val session = instance as? MediaSession
-                        val metadata = args[0] as? MediaMetadata
-                        if (appContext?.packageName == Constants.NEUTRON_PLAYER_PACKAGE && session != null) {
-                            NeutronLyricPublisher.onMetadataPublished(session, metadata)
-                        }
-                        if (metadata == null) return@runCatching
-                        session?.let {
-                            appContext?.let { PreferenceReporter.metadata(it, session, metadata) }
-                        }
-                        handleMetadata(metadata, session)
-                        session?.controller?.playbackState?.let(RuntimeBridge::reportPlayback)
-                    }.onFailure { error ->
-                        YLog.error(tag = TAG, msg = "Failed to handle metadata callback", e = error)
-                    }
-                }
+    private fun preparePlaybackState(call: HookCall) {
+        if (appContext?.packageName != Constants.NEUTRON_PLAYER_PACKAGE ||
+            NeutronLyricPublisher.isWritingPlaybackState()) return
+        val session = call.instance as MediaSession
+        val state = call.args[0] as? PlaybackState ?: return
+        runCatching { call.args[0] = NeutronLyricPublisher.preparePlaybackState(session, state) }
+            .onFailure(NeutronLyricPublisher::logFailure)
+    }
+
+    private fun publishPlaybackState(call: HookCall) {
+        val context = appContext ?: return
+        if (context.packageName !in RuntimeBridge.settings.players ||
+            (context.packageName == Constants.NEUTRON_PLAYER_PACKAGE && NeutronLyricPublisher.isWritingPlaybackState())
+        ) return
+        val state = call.args[0] as? PlaybackState ?: return
+        runCatching {
+            PreferenceReporter.playback(context, call.instance as MediaSession, state)
+            RuntimeBridge.reportPlayback(state)
+            provider?.player?.setPlaybackState(state)
+            BridgeV4Sender.sendPlaybackState(context, processName, state)
+        }.onFailure { Log.e(TAG, "Failed to handle playback state callback", it) }
+    }
+
+    private fun prepareMetadata(call: HookCall) {
+        if (appContext?.packageName != Constants.NEUTRON_PLAYER_PACKAGE ||
+            Constants.NEUTRON_PLAYER_PACKAGE !in RuntimeBridge.settings.players ||
+            NeutronLyricPublisher.isWritingMetadata()
+        ) return
+        runCatching {
+            val session = call.instance as MediaSession
+            call.args[0] = NeutronLyricPublisher.prepare(session, call.args[0] as? MediaMetadata)
+        }.onFailure(NeutronLyricPublisher::logFailure)
+    }
+
+    private fun publishMetadata(call: HookCall) {
+        val context = appContext ?: return
+        val neutron = context.packageName == Constants.NEUTRON_PLAYER_PACKAGE
+        if (neutron && NeutronLyricPublisher.isWritingMetadata()) return
+        runCatching {
+            val session = call.instance as MediaSession
+            val metadata = call.args[0] as? MediaMetadata
+            if (neutron) NeutronLyricPublisher.onMetadataPublished(session, metadata)
+            if (metadata == null) return
+            PreferenceReporter.metadata(context, session, metadata)
+            handleMetadata(metadata, session)
+            if (RuntimeBridge.isPlaybackPreviewActive()) {
+                session.controller.playbackState?.let(RuntimeBridge::reportPlayback)
             }
-        }
+        }.onFailure { Log.e(TAG, "Failed to handle metadata callback", it) }
     }
 
     private fun handleMetadata(metadata: MediaMetadata, session: MediaSession? = null) {
         lastMetadata = metadata
         if (appContext?.packageName !in RuntimeBridge.settings.players) return
-        if (processName == POWERAMP_PACKAGE) {
-            // YLog.debug(tag = TAG, msg = "Skip PowerAmp processing, handled by PowerAmp hook")
-            return
-        }
         val neutronRequest = if (appContext?.packageName == Constants.NEUTRON_PLAYER_PACKAGE) {
             NeutronLyricPublisher.capture(session, metadata)
         } else null
@@ -209,7 +181,7 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
             resolvedPath = getPathFromMediaStoreExact(title, artist)
         }
 
-        YLog.debug(tag = TAG, msg = "LocalProvider resolved audio path: $resolvedPath")
+        Log.d(TAG, "LocalProvider resolved audio path: $resolvedPath")
 
         if (signature == lastMediaSignature && resolvedPath == null) resolvedPath = DownloadManager.currentAudioPath
         if (signature == lastMediaSignature && resolvedPath == DownloadManager.currentAudioPath) return
@@ -239,9 +211,9 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
         }
 
         if (resolvedPath == null) {
-            YLog.warn(
-                tag = TAG,
-                msg = "Audio path is null, scheduling local path retry: title=$title, artist=$artist, album=$album, duration=$duration"
+            Log.w(
+                TAG,
+                "Audio path is null, scheduling local path retry: title=$title, artist=$artist, album=$album, duration=$duration"
             )
             scheduleLocalPathRetry(
                 signature = signature,
@@ -279,13 +251,13 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
                 if (!cursor.moveToFirst()) return@use null
                 val columnIndex = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
                 if (columnIndex < 0) {
-                    YLog.warn(tag = TAG, msg = "MediaStore DATA column unavailable for content uri: $uri")
+                    Log.w(TAG, "MediaStore DATA column unavailable for content uri: $uri")
                     return@use null
                 }
                 cursor.getString(columnIndex)
             }
         }.onFailure { error ->
-            YLog.warn(tag = TAG, msg = "Failed to resolve file path from content uri: $uri, reason=${error.message}")
+            Log.w(TAG, "Failed to resolve file path from content uri: $uri, reason=${error.message}")
         }.getOrNull()
     }
 
@@ -311,15 +283,15 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
                 if (!cursor.moveToFirst()) return@use null
                 val columnIndex = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
                 if (columnIndex < 0) {
-                    YLog.warn(tag = TAG, msg = "MediaStore DATA column unavailable for title=$title, artist=$artist")
+                    Log.w(TAG, "MediaStore DATA column unavailable for title=$title, artist=$artist")
                     return@use null
                 }
                 cursor.getString(columnIndex)
             }
         }.onFailure { error ->
-            YLog.warn(
-                tag = TAG,
-                msg = "Failed to resolve file path from MediaStore for title=$title, artist=$artist, reason=${error.message}"
+            Log.w(
+                TAG,
+                "Failed to resolve file path from MediaStore for title=$title, artist=$artist, reason=${error.message}"
             )
         }.getOrNull()
     }
@@ -327,7 +299,7 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
     private fun tryLoadEmbeddedLyrics(filePath: String, title: String?, artist: String?): List<io.github.proify.lyricon.lyric.model.RichLyricLine>? {
         val audioFile = File(filePath)
         if (!audioFile.exists()) {
-            YLog.debug(tag = TAG, msg = "音频文件不存在: $filePath")
+            Log.d(TAG, "音频文件不存在: $filePath")
             return null
         }
 
@@ -338,14 +310,14 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
                     metadata.propertyMap.entries.firstOrNull { (key, _) ->
                         lyricTagRegex.matches(key)
                     }?.value?.firstOrNull()?.let { rawLyric ->
-                        YLog.info(tag = TAG, msg = "找到内嵌歌词，长度=${rawLyric.length}")
+                        Log.i(TAG, "找到内嵌歌词，长度=${rawLyric.length}")
                         val doc = EnhanceLrcParser.parse(rawLyric)
                         doc.lines.filter { !it.text.isNullOrBlank() }
                     }
                 }
             }
         } catch (e: Exception) {
-            YLog.error(tag = TAG, msg = "读取内嵌歌词失败", e = e)
+            Log.e(TAG, "读取内嵌歌词失败", e)
             null
         }
     }
@@ -363,7 +335,7 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
         neutronRequest: NeutronLyricPublisher.Request?
     ) {
         if (title.isNullOrBlank()) {
-            YLog.warn(tag = TAG, msg = "Skip local path retry because title is blank")
+            Log.w(TAG, "Skip local path retry because title is blank")
             return
         }
 
@@ -373,9 +345,9 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
                 if (lastMediaSignature != signature) return@launch
 
                 val retryPath = getPathFromMediaStoreExact(title, artist)
-                YLog.warn(
-                    tag = TAG,
-                    msg = "Retry local path resolution ${index + 1}/${LOCAL_PATH_RETRY_DELAYS_MS.size} after ${delayMs}ms: $retryPath"
+                Log.w(
+                    TAG,
+                    "Retry local path resolution ${index + 1}/${LOCAL_PATH_RETRY_DELAYS_MS.size} after ${delayMs}ms: $retryPath"
                 )
 
                 if (retryPath.isNullOrBlank()) return@forEachIndexed
@@ -383,7 +355,7 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
                 DownloadManager.setCurrentAudioPath(retryPath)
                 if (lastMediaSignature != signature) return@launch
 
-                YLog.warn(tag = TAG, msg = "Resolved audio path on retry, rerunning local/embedded search: $retryPath")
+                Log.w(TAG, "Resolved audio path on retry, rerunning local/embedded search: $retryPath")
                 DownloadManager.cancel()
                 DownloadManager.search(downloadCallback(neutronRequest)) {
                     trackName = title
@@ -397,7 +369,7 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
             }
 
             if (lastMediaSignature == signature) {
-                YLog.warn(tag = TAG, msg = "Local path retry exhausted without resolving path")
+                Log.w(TAG, "Local path retry exhausted without resolving path")
             }
         }
     }
@@ -439,16 +411,16 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
                 newSong
             )
             RuntimeBridge.report(newSong, source, DownloadManager.currentAudioPath, "已发送歌词到词幕")
-            YLog.debug(tag = TAG, msg = "成功加载歌词，source=$source，共 ${newSong.lyrics?.size} 行")
+            Log.d(TAG, "成功加载歌词，source=$source，共 ${newSong.lyrics?.size} 行")
         } else {
             RuntimeBridge.report(lastMetadata?.let { Song(name = it.getString(MediaMetadata.METADATA_KEY_TITLE), artist = it.getString(MediaMetadata.METADATA_KEY_ARTIST)) }, "", DownloadManager.currentAudioPath, "未找到可用歌词")
-            YLog.debug(tag = TAG, msg = "未找到歌词，保留现有歌词")
+            Log.d(TAG, "未找到歌词，保留现有歌词")
         }
     }
 
     override fun onDownloadFailed(e: Exception) {
         RuntimeBridge.report(lastMetadata?.let { Song(name = it.getString(MediaMetadata.METADATA_KEY_TITLE), artist = it.getString(MediaMetadata.METADATA_KEY_ARTIST)) }, "", DownloadManager.currentAudioPath, "歌词匹配失败：${e.javaClass.simpleName}", true)
-        YLog.error(tag = TAG, msg = "歌词搜索失败: ${e.message}")
+        Log.e(TAG, "歌词搜索失败: ${e.message}")
     }
 
     private fun LyricsResult.toSong() = Song().apply {
@@ -466,9 +438,9 @@ object LocalProvider : YukiBaseHooker(), DownloadCallback {
     internal fun normalizeForTripleLine(lines: List<RichLyricLine>): List<RichLyricLine> =
         io.github.proify.lyricon.localprovider.lyrics.LyricNormalizer.normalizeForTripleLine(lines)
 
-    private fun release() {
+    internal fun release() {
         pendingLocalRetry?.cancel()
         pendingLocalRetry = null
-        YLog.info(tag = TAG, msg = "LocalProvider released")
+        Log.i(TAG, "LocalProvider released")
     }
 }

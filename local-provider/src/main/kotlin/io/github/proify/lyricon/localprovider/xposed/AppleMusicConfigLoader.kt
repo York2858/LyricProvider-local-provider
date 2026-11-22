@@ -7,7 +7,7 @@
 package io.github.proify.lyricon.localprovider.xposed
 
 import android.os.Environment
-import com.highcapable.yukihookapi.hook.log.YLog
+import android.util.Log
 import io.github.proify.cloudlyric.provider.apple.AppleMusicConfig
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -58,7 +58,7 @@ object AppleMusicConfigLoader {
         val data = runCatching {
             json.decodeFromString<AppleMusicConfigFile>(file.readText())
         }.getOrElse { error ->
-            YLog.error(tag = TAG, msg = "Apple Music 配置解析失败，请检查 JSON: ${error.message}")
+            Log.e(TAG, "Apple Music 配置解析失败，请检查 JSON: ${error.message}")
             return null
         }
 
@@ -91,9 +91,9 @@ object AppleMusicConfigLoader {
                     )
                 )
             )
-            YLog.info(tag = TAG, msg = "已创建 Apple Music 配置文件: $configFilePath")
+            Log.i(TAG, "已创建 Apple Music 配置文件: $configFilePath")
         }.onFailure { error ->
-            YLog.error(tag = TAG, msg = "创建 Apple Music 配置文件失败: ${error.message}")
+            Log.e(TAG, "创建 Apple Music 配置文件失败: ${error.message}")
         }
     }
 

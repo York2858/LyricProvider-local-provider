@@ -23,6 +23,7 @@ object PreferenceReporter {
     }
     @Synchronized fun metadata(context: Context, session: MediaSession, value: MediaMetadata) {
         metadata[session] = value
+        if (!shouldRecord(context)) return
         schedule(context, session, value, session.controller.playbackState)
     }
     @Synchronized fun playback(context: Context, session: MediaSession, value: PlaybackState) {
@@ -30,7 +31,7 @@ object PreferenceReporter {
         schedule(context, session, current, value)
     }
     private fun schedule(context: Context, session: MediaSession, value: MediaMetadata, state: PlaybackState?) {
-        if (!RuntimeBridge.settings.recordPreferences || context.packageName !in RuntimeBridge.settings.players) return
+        if (!shouldRecord(context)) return
         val signature = listOf(value.getString(MediaMetadata.METADATA_KEY_MEDIA_ID),
             value.getString(MediaMetadata.METADATA_KEY_TITLE), value.getString(MediaMetadata.METADATA_KEY_ARTIST),
             value.getString(MediaMetadata.METADATA_KEY_ALBUM), value.getLong(MediaMetadata.METADATA_KEY_DURATION),
@@ -40,7 +41,7 @@ object PreferenceReporter {
         snapshots[session] = signature
         val time = System.currentTimeMillis()
         scope.launch {
-            if (!RuntimeBridge.settings.recordPreferences || context.packageName !in RuntimeBridge.settings.players) return@launch
+            if (!shouldRecord(context)) return@launch
             runCatching {
                 val title = value.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
                 if (title.isBlank()) return@runCatching
@@ -68,6 +69,9 @@ object PreferenceReporter {
             }.onFailure { android.util.Log.w("LocalProvider", "Preference observation unavailable: ${it.javaClass.simpleName}") }
         }
     }
+    private fun shouldRecord(context: Context): Boolean =
+        RuntimeBridge.settings.recordPreferences && context.packageName in RuntimeBridge.settings.players
+
     private fun favorite(context: Context, state: PlaybackState): Boolean? {
         // Only a verified player/icon convention is interpreted as favorite state.
         if (context.packageName !in setOf("ink.trantor.coneplayer", "ink.trantor.coneplayer.gp")) return null

@@ -12,9 +12,12 @@ class PreferenceWakeReceiver : BroadcastReceiver() {
         val sender = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("sender", PendingIntent::class.java)
             else @Suppress("DEPRECATION") (intent.getParcelableExtra("sender") as? PendingIntent)
         sender ?: return
-        val enabled = ProviderStore(context).settings().players
-        val packages = context.packageManager.getPackagesForUid(sender.creatorUid).orEmpty()
-        if (packages.none { it in enabled || it == "io.github.proify.lyricon" || it == "com.android.systemui" }) return
-        // Starting this process is sufficient; the player's durable outbox retries the provider call.
+        PlayerScope.refresh(context)
+        val enabled = PlayerScope.players.orEmpty()
+        val player = sender.creatorPackage ?: return
+        if (player in enabled) {
+            runCatching { context.grantUriPermission(player, ProviderStore.URI, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        // The player's durable outbox retries once the app has started and can resolve the provider.
     }
 }
