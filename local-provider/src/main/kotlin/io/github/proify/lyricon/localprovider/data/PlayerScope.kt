@@ -50,5 +50,6 @@ internal object PlayerScope {
         if (previous == scope) return
         players = scope
         ProviderStore(context).refreshHosts(previous.orEmpty() + scope.orEmpty())
+        ProviderStore(context).pushToHub()
     }
 }

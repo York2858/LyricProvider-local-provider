@@ -52,7 +52,7 @@ object PowerAmp : DownloadCallback {
 
     private fun initLyriconProvider(context: Context) {
         RuntimeBridge.initialize(context) {
-            if (context.packageName !in RuntimeBridge.settings.players) {
+            if (!RuntimeBridge.isEnabled(context.packageName)) {
                 DownloadManager.cancel(); provider?.unregister()
             } else {
                 provider?.register(); currentSongId = null
@@ -73,7 +73,7 @@ object PowerAmp : DownloadCallback {
         ).apply {
             player.setDisplayRoma(true)
             player.setDisplayTranslation(true)
-            if (context.packageName in RuntimeBridge.settings.players) register()
+            if (RuntimeBridge.isEnabled(context.packageName)) register()
         }
         Log.i(TAG, "Lyricon Provider registered for PowerAmp")
     }
@@ -95,7 +95,7 @@ object PowerAmp : DownloadCallback {
     private fun hookMediaSession(context: Context, hooks: MethodHooks) {
         val sessionType = MediaSession::class.java
         hooks.install(sessionType.getMethod("setMetadata", MediaMetadata::class.java), after = { call ->
-            if (context.packageName in RuntimeBridge.settings.players) {
+            if (RuntimeBridge.isEnabled(context.packageName)) {
                 val metadata = call.args[0] as? MediaMetadata ?: return@install
                 RuntimeBridge.captureArtwork(metadata)
                 PreferenceReporter.metadata(context, call.instance as MediaSession, metadata)
@@ -103,7 +103,7 @@ object PowerAmp : DownloadCallback {
         })
         hooks.install(sessionType.getMethod("setPlaybackState", PlaybackState::class.java), after = { call ->
             val state = call.args[0] as? PlaybackState ?: return@install
-            if (context.packageName !in RuntimeBridge.settings.players) return@install
+            if (!RuntimeBridge.isEnabled(context.packageName)) return@install
             runCatching {
                 PreferenceReporter.playback(context, call.instance as MediaSession, state)
                 RuntimeBridge.reportPlayback(state)
@@ -115,7 +115,7 @@ object PowerAmp : DownloadCallback {
 
     private fun handleTrackChange(intent: Intent) {
         lastTrackIntent = intent
-        if (appContext?.packageName !in RuntimeBridge.settings.players) return
+        if (!RuntimeBridge.isEnabled(appContext?.packageName)) return
         val bundle = intent.extras ?: return
 
         val id = bundle.getLong("id", -1).toString()

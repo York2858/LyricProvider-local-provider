@@ -70,7 +70,7 @@ object PreferenceReporter {
         }
     }
     private fun shouldRecord(context: Context): Boolean =
-        RuntimeBridge.settings.recordPreferences && context.packageName in RuntimeBridge.settings.players
+        RuntimeBridge.settings.recordPreferences && RuntimeBridge.isEnabled(context.packageName)
 
     private fun favorite(context: Context, state: PlaybackState): Boolean? {
         // Only a verified player/icon convention is interpreted as favorite state.

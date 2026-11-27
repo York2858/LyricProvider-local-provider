@@ -63,7 +63,7 @@ internal object NeutronLyricPublisher {
     fun preparePlaybackState(session: MediaSession, state: PlaybackState): PlaybackState =
         NeutronTranslationAction.update(state, actionSession === session &&
             active?.request?.session === session && active?.payload?.translated == true &&
-            Constants.NEUTRON_PLAYER_PACKAGE in RuntimeBridge.settings.players, actionIcon)
+            RuntimeBridge.isEnabled(Constants.NEUTRON_PLAYER_PACKAGE), actionIcon)
 
     @Synchronized
     fun onMetadataPublished(session: MediaSession, metadata: MediaMetadata?) {
@@ -161,7 +161,7 @@ internal object NeutronLyricPublisher {
     private fun applyWriteback(source: String, translation: String?, revision: Long) {
         val state = active?.takeIf { it.source == source } ?: return
         val original = state.original ?: return
-        if (Constants.NEUTRON_PLAYER_PACKAGE !in RuntimeBridge.settings.players ||
+        if (!RuntimeBridge.isEnabled(Constants.NEUTRON_PLAYER_PACKAGE) ||
             revision <= state.revision ||
             state.request.session.controller.metadata?.let(Track::from) != state.request.track) return
         state.revision = revision
@@ -189,7 +189,7 @@ internal object NeutronLyricPublisher {
     private fun publishOnMain(request: Request, source: String) {
         val state = active?.takeIf { it.request === request && it.source == source } ?: return
         val payload = state.payload ?: return
-        if (Constants.NEUTRON_PLAYER_PACKAGE !in RuntimeBridge.settings.players) return
+        if (!RuntimeBridge.isEnabled(Constants.NEUTRON_PLAYER_PACKAGE)) return
         runCatching {
             val metadata = request.session.controller.metadata ?: return
             if (Track.from(metadata) != request.track) return
@@ -219,7 +219,7 @@ internal object NeutronLyricPublisher {
 
     @Synchronized
     private fun clearOnMain(request: Request) {
-        if (active != null || Constants.NEUTRON_PLAYER_PACKAGE in RuntimeBridge.settings.players) return
+        if (active != null || RuntimeBridge.isEnabled(Constants.NEUTRON_PLAYER_PACKAGE)) return
         runCatching {
             val metadata = request.session.controller.metadata ?: return
             if (Track.from(metadata) != request.track) return

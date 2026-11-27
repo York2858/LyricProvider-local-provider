@@ -25,7 +25,11 @@ internal fun MethodHooks.installPlayerHooks(packageName: String, processName: St
         val app = call.args[0] as Application
         if (app.packageName == packageName) {
             when (packageName) {
-                Constants.SYSTEM_UI_PACKAGE -> NeutronSystemUiCompat.install(loader, this, app)
+                Constants.SYSTEM_UI_PACKAGE -> {
+                    // SystemUI 常驻：作为播放器与模块 App 之间的配置中心。
+                    io.github.proify.lyricon.localprovider.data.ConfigHubServer.install(app)
+                    NeutronSystemUiCompat.install(loader, this, app)
+                }
                 Constants.POWERAMP_PACKAGE -> PowerAmp.start(app, this)
                 else -> LocalProvider.start(app, processName, this)
             }

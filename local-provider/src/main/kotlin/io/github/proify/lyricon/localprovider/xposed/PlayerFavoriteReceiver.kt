@@ -66,7 +66,7 @@ internal object PlayerFavoriteReceiver {
                     try {
                         val journal = PlayerFavoriteJournal(context)
                         if (data.containsKey("favorite")) {
-                            check(RuntimeBridge.settings.recordPreferences && context.packageName in RuntimeBridge.settings.players) {
+                            check(RuntimeBridge.settings.recordPreferences && RuntimeBridge.isEnabled(context.packageName)) {
                                 "请在本地歌词服务中启用当前播放器的收藏与评分记录"
                             }
                             journal.write(value, data.getBoolean("favorite"), data.getBoolean("seed"))

@@ -23,8 +23,8 @@ configure<ApplicationExtension> {
         minSdk = 27
         targetSdk = 36
         testInstrumentationRunner = providers.gradleProperty("localProviderTestRunner").getOrElse("androidx.test.runner.AndroidJUnitRunner")
-        versionCode = 7
-        versionName = "1.1.1"
+        versionCode = 8
+        versionName = "1.1.2"
 
         ndk {
             abiFilters.add("arm64-v8a")

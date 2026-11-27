@@ -63,7 +63,7 @@ object LocalProvider : DownloadCallback {
     private fun initProvider(context: Context) {
         runCatching { NeutronLyricPublisher.initialize(context) }.onFailure(NeutronLyricPublisher::logFailure)
         RuntimeBridge.initialize(context) {
-            if (context.packageName !in RuntimeBridge.settings.players) {
+            if (!RuntimeBridge.isEnabled(context.packageName)) {
                 DownloadManager.cancel()
                 provider?.unregister()
                 if (context.packageName == Constants.NEUTRON_PLAYER_PACKAGE) NeutronLyricPublisher.clear()
@@ -92,7 +92,7 @@ object LocalProvider : DownloadCallback {
         ).apply {
             player.setDisplayTranslation(true)
             player.setDisplayRoma(true)
-            if (context.packageName in RuntimeBridge.settings.players) register()
+            if (RuntimeBridge.isEnabled(context.packageName)) register()
         }
     }
 
@@ -115,7 +115,7 @@ object LocalProvider : DownloadCallback {
 
     private fun publishPlaybackState(call: HookCall) {
         val context = appContext ?: return
-        if (context.packageName !in RuntimeBridge.settings.players ||
+        if (!RuntimeBridge.isEnabled(context.packageName) ||
             (context.packageName == Constants.NEUTRON_PLAYER_PACKAGE && NeutronLyricPublisher.isWritingPlaybackState())
         ) return
         val state = call.args[0] as? PlaybackState ?: return
@@ -129,7 +129,7 @@ object LocalProvider : DownloadCallback {
 
     private fun prepareMetadata(call: HookCall) {
         if (appContext?.packageName != Constants.NEUTRON_PLAYER_PACKAGE ||
-            Constants.NEUTRON_PLAYER_PACKAGE !in RuntimeBridge.settings.players ||
+            !RuntimeBridge.isEnabled(Constants.NEUTRON_PLAYER_PACKAGE) ||
             NeutronLyricPublisher.isWritingMetadata()
         ) return
         runCatching {
@@ -157,7 +157,8 @@ object LocalProvider : DownloadCallback {
 
     private fun handleMetadata(metadata: MediaMetadata, session: MediaSession? = null) {
         lastMetadata = metadata
-        if (appContext?.packageName !in RuntimeBridge.settings.players) return
+        RuntimeBridge.ensureConfig()
+        if (!RuntimeBridge.isEnabled(appContext?.packageName)) return
         val neutronRequest = if (appContext?.packageName == Constants.NEUTRON_PLAYER_PACKAGE) {
             NeutronLyricPublisher.capture(session, metadata)
         } else null
@@ -383,11 +384,49 @@ object LocalProvider : DownloadCallback {
             override fun onDownloadFinished(response: List<ProviderLyrics>) =
                 handleDownloadFinished(response, request, bridgeTtml)
 
+            override fun onDownloadProvisional(response: List<ProviderLyrics>) =
+                handleProvisional(response, request, bridgeTtml)
+
             override fun onDownloadFailed(e: Exception) = this@LocalProvider.onDownloadFailed(e)
         }
 
     override fun onDownloadFinished(response: List<ProviderLyrics>) =
         handleDownloadFinished(response, null)
+
+    override fun onDownloadProvisional(response: List<ProviderLyrics>) =
+        handleProvisional(response, null, null)
+
+    /** 除最后一个云端来源外都已返回时，先交付一版，避免被慢源拖住。 */
+    private fun handleProvisional(
+        response: List<ProviderLyrics>,
+        neutronRequest: NeutronLyricPublisher.Request?,
+        bridgeTtml: String?
+    ) {
+        val firstResult = response.firstOrNull() ?: return
+        val source = firstResult.provider.id
+        val newSong = firstResult.lyrics.toSong().let(RuntimeBridge::bindPlaybackIdentity)
+        if (neutronRequest != null) {
+            val sourceId = NeutronLyricPublisher.publish(
+                neutronRequest,
+                newSong.lyrics.orEmpty(),
+                bridgeTtml ?: firstResult.lyrics.ttml
+            )
+            if (sourceId != null) {
+                newSong.metadata = LyricMetadata(
+                    newSong.metadata.orEmpty() + (NeutronLyricPublisher.SOURCE_KEY to sourceId)
+                )
+            }
+        }
+        if (newSong.lyrics?.isNotEmpty() == true) {
+            provider?.player?.setSong(newSong)
+            BridgeV4Sender.sendLyrics(appContext ?: return, processName, newSong)
+            RuntimeBridge.report(
+                newSong, source, DownloadManager.currentAudioPath,
+                "已发送歌词到词幕 · 等待其余来源"
+            )
+            Log.d(TAG, "提前交付歌词，source=$source，共 ${newSong.lyrics?.size} 行")
+        }
+    }
 
     private fun handleDownloadFinished(
         response: List<ProviderLyrics>,

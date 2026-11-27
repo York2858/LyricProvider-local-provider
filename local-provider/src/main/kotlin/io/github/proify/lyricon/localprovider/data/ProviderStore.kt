@@ -3,6 +3,7 @@ package io.github.proify.lyricon.localprovider.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.util.Log
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -44,6 +45,7 @@ class ProviderStore(private val context: Context) {
         prefs.edit().putString("settings", json.encodeToString(value)).commit()
         Catalog.invalidate()
         refreshHosts(PlayerScope.players.orEmpty())
+        pushToHub()
     }
     @Synchronized fun report(value: RuntimeSnapshot) {
         val previous = snapshot()
@@ -81,6 +83,7 @@ class ProviderStore(private val context: Context) {
         val previous = prefs.getLong("retry", 0)
         prefs.edit().putLong("retry", maxOf(System.currentTimeMillis(), previous + 1)).commit()
         refreshHosts(settings().players)
+        pushToHub()
     }
     fun retryVersion(): Long = prefs.getLong("retry", 0)
     fun clearEvents() { prefs.edit().remove("events").apply() }
@@ -96,6 +99,58 @@ class ProviderStore(private val context: Context) {
         val previous = PlayerScope.players
         PlayerScope.refresh(context, force = true)
         if (previous != null && previous == PlayerScope.players) refreshHosts(previous)
+        pushToHub()
+    }
+
+    /** 供 SystemUI 配置中心与播放器共享的完整配置包。 */
+    fun configBundle(seedPlayers: Set<String>): Bundle {
+        val settings = settings()
+        val bundle = Bundle().apply {
+            putString(ConfigHubProtocol.KEY_JSON, json.encodeToString(settings))
+            putLong(ConfigHubProtocol.KEY_RETRY, retryVersion())
+            putLong(ConfigHubProtocol.KEY_PREVIEW_UNTIL, previewUntil())
+            putStringArray(ConfigHubProtocol.KEY_PLAYERS, settings.players.toTypedArray())
+            putLong(ConfigHubProtocol.KEY_REVISION, settings.revision)
+            putString(ConfigHubProtocol.KEY_INSTANCE, instanceId())
+        }
+        val seeds = PreferenceRecordStore(context).records().filter {
+            it.player in seedPlayers && (it.favorite ?: it.lastFavorite) != null
+        }.take(500).map {
+            PreferenceObservation(
+                it.player, it.mediaId, it.title, it.artist, it.album, it.duration,
+                favorite = it.favorite ?: it.lastFavorite
+            )
+        }
+        val raw = json.encodeToString(seeds)
+        if (raw.toByteArray().size <= ConfigHubProtocol.MAX_SEEDS) {
+            bundle.putString(ConfigHubProtocol.KEY_FAVORITE_SEEDS, raw)
+        }
+        return bundle
+    }
+
+    /** 把最新配置推给常驻的 SystemUI，播放器不再依赖模块 App 进程取配置。 */
+    fun pushToHub() {
+        if (context.packageName != ConfigHubProtocol.PROVIDER_PACKAGE) return
+        // 作用域还没读到时不要用空 players 覆盖 SystemUI 里的有效配置。
+        val players = PlayerScope.players ?: return
+        runCatching {
+            val bundle = configBundle(players)
+            context.sendBroadcast(
+                Intent(ConfigHubProtocol.ACTION_PUSH)
+                    .setPackage(ConfigHubProtocol.SYSTEM_UI_PACKAGE)
+                    .putExtra(ConfigHubProtocol.EXTRA_PACKAGE, context.packageName)
+                    .putExtras(bundle)
+            )
+        }.onFailure { error ->
+            Log.w("LocalProvider", "Config hub push failed: ${error.javaClass.simpleName}")
+        }
+    }
+
+    private fun instanceId(): String {
+        prefs.getString("instance_id", null)?.let { return it }
+        val value = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString("instance_id", value).commit()
+        return value
     }
     private inline fun <reified T> decode(value: String?, fallback: T): T =
         value?.let { runCatching { json.decodeFromString<T>(it) }.getOrNull() } ?: fallback

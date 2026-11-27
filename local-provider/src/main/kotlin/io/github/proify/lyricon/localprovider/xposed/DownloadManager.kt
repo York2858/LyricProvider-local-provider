@@ -27,6 +27,7 @@ import io.github.proify.lyricon.localprovider.data.RuntimeBridge
 object DownloadManager {
     private const val TAG = "LocalProvider"
     private const val EARLY_ACCEPT_WORD_LEVEL_SCORE = 175
+    private const val PROVIDER_TIMEOUT_MS = 20_000L
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var currentTask: Job? = null
@@ -99,6 +100,9 @@ object DownloadManager {
             }
             override fun onDownloadFailed(e: Exception) {
                 if (generation == requestGeneration.get()) downloadCallback.onDownloadFailed(e)
+            }
+            override fun onDownloadProvisional(response: List<ProviderLyrics>) {
+                if (generation == requestGeneration.get()) downloadCallback.onDownloadProvisional(response)
             }
         }
         currentTask?.cancel()
@@ -225,19 +229,30 @@ object DownloadManager {
 
             // 2. 云端搜索阶段（不再被本地结果包裹，独立执行）
             }
-            val cloudResult = if (settings.cloudEnabled) searchCloudWordLevelLyricsIncremental(options, ::progress) else null
+            val cloudOutcome = if (settings.cloudEnabled) searchCloudWordLevelLyricsIncremental(
+                options = options,
+                progress = ::progress,
+                onProvisional = { guardedCallback.onDownloadProvisional(listOf(it)) },
+                canProvisional = { item ->
+                    // 与最终选择保持一致：逐字/对唱结果才优先于本地普通歌词，
+                    // 否则有本地备胎时不抢先发送。
+                    containsWordLevelLyrics(item.lyrics) || fallbackLocalResult == null
+                }
+            ) else null
+            val cloudResult = cloudOutcome?.result
+            val deliverFinal = cloudOutcome?.deliverFinal ?: true
 
             if (cloudResult != null) {
                 // 判断云端搜到的是否包含逐字时间轴
                 val isCloudWordLevel = containsWordLevelLyrics(cloudResult.lyrics)
-                
+
                 if (isCloudWordLevel) {
                     Log.w(TAG, "云端命中逐字歌词，优先使用: ${cloudResult.provider.id}")
                     saveToLrcFile(path, cloudResult.lyrics)
-                    guardedCallback.onDownloadFinished(listOf(cloudResult))
+                    if (deliverFinal) guardedCallback.onDownloadFinished(listOf(cloudResult))
                     return@launch
                 }
-                
+
                 // 云端只是普通歌词，此时如果本地有普通歌词备胎，优先用本地的！
                 if (fallbackLocalResult != null) {
                     Log.w(
@@ -247,10 +262,10 @@ object DownloadManager {
                     guardedCallback.onDownloadFinished(listOf(fallbackLocalResult))
                     return@launch
                 }
-                
+
                 // 云端是普通歌词，且本地完全没有歌词 (例如 WebDAV)
                 Log.w(TAG, "本地无歌词，命中云端普通歌词: ${cloudResult.provider.id}")
-                guardedCallback.onDownloadFinished(listOf(cloudResult))
+                if (deliverFinal) guardedCallback.onDownloadFinished(listOf(cloudResult))
                 return@launch
             }
 
@@ -444,7 +459,52 @@ object DownloadManager {
             )
         }
 
-        private suspend fun searchCloudWordLevelLyricsIncremental(options: SearchOptions, progress: (String) -> Unit): ProviderLyrics? {
+        private data class SelectedLyrics(
+            val item: io.github.proify.cloudlyric.ProviderLyrics,
+            val score: Int,
+            val wordLevel: Boolean
+        )
+
+        private data class CloudOutcome(
+            val result: ProviderLyrics?,
+            /** 最终结果是否需要再交付一次；已提前交付且没有更好结果时为 false。 */
+            val deliverFinal: Boolean
+        )
+
+        private fun selectedLyrics(candidate: CloudCandidate): SelectedLyrics =
+            SelectedLyrics(
+                candidate.item,
+                candidate.finalScore,
+                containsWordLevelOrDuetLyrics(candidate.item.lyrics)
+            )
+
+        private fun selectBest(candidates: List<CloudCandidate>): SelectedLyrics? {
+            if (candidates.isEmpty()) return null
+            val sorted = candidates.sortedByDescending { it.finalScore }
+            val chosen = sorted.firstOrNull {
+                RuntimeBridge.settings.wordFirst && containsWordLevelOrDuetLyrics(it.item.lyrics)
+            } ?: sorted.first()
+            return selectedLyrics(chosen)
+        }
+
+        /** 同一歌词身份（来源 + 歌曲信息）不重复推送。 */
+        private fun sameSelection(a: SelectedLyrics, b: SelectedLyrics): Boolean =
+            a.item.provider.id == b.item.provider.id &&
+                a.item.lyrics.trackName == b.item.lyrics.trackName &&
+                a.item.lyrics.artistName == b.item.lyrics.artistName &&
+                a.item.lyrics.albumName == b.item.lyrics.albumName &&
+                a.item.lyrics.durationMs == b.item.lyrics.durationMs
+
+        private fun betterSelection(a: SelectedLyrics, b: SelectedLyrics): Boolean =
+            if (RuntimeBridge.settings.wordFirst && a.wordLevel != b.wordLevel) a.wordLevel
+            else a.score > b.score
+
+        private suspend fun searchCloudWordLevelLyricsIncremental(
+            options: SearchOptions,
+            progress: (String) -> Unit,
+            onProvisional: (ProviderLyrics) -> Unit,
+            canProvisional: (io.github.proify.cloudlyric.ProviderLyrics) -> Boolean
+        ): CloudOutcome? {
             val normalizedTitle = normalizeTitle(options.trackName)
             val normalizedArtist = normalizeArtist(options.artistName)
             val normalizedAlbum = normalizeAlbum(options.albumName)
@@ -467,19 +527,24 @@ object DownloadManager {
             providers.forEach { provider ->
                 providerScope.launch {
                     val rawResults = runCatching {
-                        provider.search(
-                            query = null,
-                            trackName = searchTitle,
-                            artistName = searchArtist,
-                            albumName = searchAlbum,
-                            limit = 3
-                        ).take(3)
+                        kotlinx.coroutines.withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+                            provider.search(
+                                query = null,
+                                trackName = searchTitle,
+                                artistName = searchArtist,
+                                albumName = searchAlbum,
+                                limit = 3
+                            ).take(3)
+                        }
                     }.getOrElse { error ->
                         if (error is kotlinx.coroutines.CancellationException) throw error
                         Log.w(
                             TAG,
                             "Provider failed: ${provider.id}, reason=${error::class.java.simpleName}: ${error.message.orEmpty()}"
                         )
+                        emptyList()
+                    } ?: run {
+                        Log.w(TAG, "Provider timed out: ${provider.id}")
                         emptyList()
                     }
 
@@ -499,6 +564,7 @@ object DownloadManager {
 
             progress("搜索云端歌词 · 0/${providers.size} 个来源完成")
             val collectedCandidates = mutableListOf<CloudCandidate>()
+            var provisional: SelectedLyrics? = null
             try {
                 repeat(providers.size) { completed ->
                     val batchResult = channel.receive()
@@ -510,11 +576,27 @@ object DownloadManager {
                         .maxByOrNull { it.finalScore }
 
                     if (earlyAccepted != null) {
+                        val selected = selectedLyrics(earlyAccepted)
                         Log.w(
                             TAG,
                             "提前获的歌词的源: [${earlyAccepted.item.provider.id}] ${earlyAccepted.item.lyrics.trackName} - ${earlyAccepted.item.lyrics.artistName} (score=${earlyAccepted.finalScore})"
                         )
-                        return cloudResultToLocal(earlyAccepted.item)
+                        val deliver = provisional == null ||
+                            (!sameSelection(selected, provisional) && betterSelection(selected, provisional))
+                        return CloudOutcome(cloudResultToLocal(selected.item), deliver)
+                    }
+
+                    // 除最后一个来源外都已返回：先把当前最优结果发出去，不等慢源。
+                    if (provisional == null && providers.size > 1 && completed == providers.size - 2) {
+                        val selected = selectBest(collectedCandidates)
+                        if (selected != null && canProvisional(selected.item)) {
+                            provisional = selected
+                            Log.w(
+                                TAG,
+                                "提前交付云端结果: [${selected.item.provider.id}] ${selected.item.lyrics.trackName} - ${selected.item.lyrics.artistName} (score=${selected.score})"
+                            )
+                            onProvisional(cloudResultToLocal(selected.item))
+                        }
                     }
                 }
             } finally {
@@ -534,11 +616,18 @@ object DownloadManager {
                 Log.w(TAG, "云搜索结果为空")
             }
 
-            val rawCloudResult = sortedCandidates.firstOrNull { RuntimeBridge.settings.wordFirst && containsWordLevelOrDuetLyrics(it.item.lyrics) }?.item
-                ?: sortedCandidates.firstOrNull()?.item
-                ?: return null
-
-            return cloudResultToLocal(rawCloudResult)
+            val finalSelected = selectBest(collectedCandidates)
+            val finalResult = finalSelected?.let { cloudResultToLocal(it.item) }
+            val deliverFinal = when {
+                provisional == null -> true
+                finalSelected == null -> false
+                else -> !sameSelection(finalSelected, provisional) &&
+                    betterSelection(finalSelected, provisional)
+            }
+            if (finalSelected != null && provisional != null && !deliverFinal) {
+                Log.w(TAG, "最后一个来源未产生更好结果，保留提前交付的歌词")
+            }
+            return CloudOutcome(finalResult, deliverFinal)
         }
 
         private fun evaluateCloudCandidate(

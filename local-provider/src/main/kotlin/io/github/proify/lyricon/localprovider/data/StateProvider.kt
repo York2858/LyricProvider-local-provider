@@ -23,12 +23,15 @@ class StateProvider : ContentProvider() {
             }
             val binder = requireNotNull(extras?.getBinder("binder"))
             PlayerScope.bind(app, binder)
+            // LSPosed 每次启动/作用域变化都会走到这里，顺手把作用域同步给 SystemUI。
+            ProviderStore(app).pushToHub()
             return Bundle.EMPTY
         }
 
         val store = ProviderStore(app)
         val own = callerUid == Process.myUid()
         val packages = callingPackage?.let { setOf(it) } ?: app.packageManager.getPackagesForUid(callerUid).orEmpty().toSet()
+        val systemUi = packages.contains(ConfigHubProtocol.SYSTEM_UI_PACKAGE)
         PlayerScope.refresh(app)
         if (method == "immersive_favorite") {
             if (!own && packages.none { it == "io.github.proify.lyricon" || it == "com.android.systemui" }) {
@@ -37,7 +40,7 @@ class StateProvider : ContentProvider() {
             return ImmersiveFavoriteStore(app).call(requireNotNull(extras))
         }
         val trusted = packages.intersect(PlayerScope.players.orEmpty())
-        if (!own && trusted.isEmpty()) throw SecurityException("Player has not been enabled")
+        if (!own && !systemUi && trusted.isEmpty()) throw SecurityException("Player has not been enabled")
         return when (method) {
             "preference_observe" -> {
                 val raw = extras?.getString("json").orEmpty()
@@ -68,16 +71,7 @@ class StateProvider : ContentProvider() {
                 val accepted = store.reportArtwork(player, extras?.getString("title"), extras?.getString("artist"), artwork)
                 Bundle().apply { putBoolean("accepted", accepted) }
             }
-            "config" -> Bundle().apply {
-                putString("json", ProviderStore.json.encodeToString(store.settings()))
-                putLong("retry", store.retryVersion())
-                putLong("previewUntil", store.previewUntil())
-                val seeds = PreferenceRecordStore(app).records().filter { it.player in packages && (it.favorite ?: it.lastFavorite) != null }
-                    .take(500).map { PreferenceObservation(it.player, it.mediaId, it.title, it.artist, it.album, it.duration,
-                        favorite = it.favorite ?: it.lastFavorite) }
-                val raw = ProviderStore.json.encodeToString(seeds)
-                if (raw.toByteArray().size <= 180_000) putString("favorite_seeds", raw)
-            }
+            "config" -> store.configBundle(if (systemUi) PlayerScope.players.orEmpty() else packages)
             "report" -> {
                 val raw = extras?.getString("json").orEmpty()
                 require(raw.length <= 380_000)
